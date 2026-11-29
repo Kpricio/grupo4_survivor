@@ -41,5 +41,7 @@ comparar <- tibble(
   viewers    = c(cols_viewers,    rep(NA, max_n - length(cols_viewers))),
   jury_votes = c(cols_jury,       rep(NA, max_n - length(cols_jury)))
 )
+challenges[is.na(challenges)] <- "Outro"
 
 View(comparar)
+
