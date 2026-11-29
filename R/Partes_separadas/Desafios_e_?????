@@ -1,6 +1,7 @@
 library(shiny)
 library(bslib)
 library(tidyverse)
+library(plotly)
 
 ui <- page_navbar(
   title = tags$span(
@@ -23,15 +24,23 @@ ui <- page_navbar(
 
   .bslib-card[data-full-screen='true'],
   .bslib-card[data-full-screen='true'] > .card-body {
-    background-color: #14B09A !important;
+    background-color: transparent !important;
   }
 
   .bslib-full-screen-exit {
     color: #9BB61B !important;
   }
+
   .bslib-full-screen-enter {
-      background-color: #2B1719 !important;
-      color: #EAE6DF !important;
+    background-color: #2B1719 !important;
+    color: #EAE6DF !important;
+  }
+
+  .card label,
+  .card .control-label,
+  .card .form-check-label,
+  .card .shiny-input-container > label {
+    color: #EAE6DF !important;
   }
 "),
   inverse = TRUE,
@@ -39,8 +48,10 @@ ui <- page_navbar(
 #painel 1 -------------------------------------------------------------------
   nav_panel(
     title = "Um",
-    sidebarLayout(
-      sidebarPanel(
+    layout_columns(
+      col_widths = c(3,3,6),
+    card(
+      card_body(
         selectInput(
           inputId = "Desa",
           choices = unique(challenges$season_name),
@@ -63,21 +74,26 @@ ui <- page_navbar(
           inputId = "Outronao",
           label = "Desligar Valor 'Outro'",
           value = FALSE
-        )
-      ),
-      mainPanel(
+        ))),
         card(
+          card_header(tags$div(
+            "Resumo do Ganhador",
+            style = "width: 100%; text-align: center; font-size: 1.6rem; font-weight: bold; color: white;"
+          )),
           card_body(
-        plotOutput("Grafico_desafio"),
-        br(),
-        plotOutput("Grafico_Tempo"),
-        br(),
-        plotOutput("Grafico_ranking")
-          )
-        )
-      )
-    )
-  ),
+            p(style = "color: #EAE6DF; font-weight: bold;","Temporada - ", textOutput("nome_Temp", inline = TRUE)),
+            p(style = "color: #EAE6DF; font-weight: bold;","Ganhador - ", textOutput("nome_Venc", inline = TRUE)),
+            p(style = "color: #EAE6DF; font-weight: bold;","Idade - ", textOutput("Idade", inline = TRUE)),
+            p(style = "color: #EAE6DF; font-weight: bold;","País do Ganhador - ", textOutput("nome_PVenc", inline = TRUE)),
+            p(style = "color: #EAE6DF; font-weight: bold;","Personalidade do Ganhador - ", textOutput("Venc_pers", inline = TRUE)),
+            p(style = "color: #EAE6DF; font-weight: bold;","Tribo Original - ", textOutput("Tribs_v", inline = TRUE))
+          )),
+    
+        card(card_body(plotOutput("Grafico_desafio",)),full_screen = TRUE)),
+    layout_columns(
+        card(card_body(plotlyOutput("Grafico_Tempo")),full_screen = TRUE),
+        card(card_body(plotOutput("Grafico_ranking")),full_screen = TRUE)),
+),
 
 #painel 2 ----------------------------------------------------------------------------------
   nav_panel(
@@ -104,9 +120,11 @@ ui <- page_navbar(
 
 
 server <- function(input, output, session) {
+  
+  #grafico desafio------------------------------------------------------------------------------------------------------------
+  
   output$Grafico_desafio <- renderPlot({
     req(input$Desa)
-    #grafico desafio------------------------------------------------------------------------------------------------------------
     filtrodesafio <- challenges %>%
       filter(season_name == input$Desa) %>%
       distinct(season, episode, day, winning_tribe, .keep_all = TRUE)
@@ -120,9 +138,9 @@ server <- function(input, output, session) {
     
     ggplot(filtrodesafio) +
       aes(x = winning_tribe) +
-      labs(title = "", x = "Tribos", y = "Vitórias") +
+      labs(title = paste0("Vitórias por Tribo - ", input$Desa), x = "Tribos", y = "Vitórias",) +
       geom_bar(fill = "#1C58C2") +
-      geom_text(stat = "count", aes(label = after_stat(count)), vjust = -0.4, color = "White", fontface = "bold", size.unit = "cm", size = 0.5) +
+      geom_text(stat = "count", aes(label = after_stat(count)), vjust = -0.1, color = "White", fontface = "bold", size.unit = "cm", size = 0.5) +
       theme_minimal() +
       theme(
         axis.text.y = element_text(face = "bold", size = 12L, color = "#ffffff"),
@@ -135,36 +153,44 @@ server <- function(input, output, session) {
         plot.background = element_rect(fill = "transparent", colour = NA),
         legend.background = element_rect(fill = "transparent", colour = NA),
         legend.box.background = element_rect(fill = "transparent", colour = NA),
+        title = element_text(color = "White", face = "bold")
         
       ) +
       facet_wrap(vars(season_name), scales = "free")
   }, bg = "transparent")
+  
   #grafico tempo -------------------------------------------------------------------------------------------------------------
-  output$Grafico_Tempo <- renderPlot({
+  
+  output$Grafico_Tempo <- renderPlotly({
     req(input$Desa, input$EixoTempo, input$DesafioP)
     
     base_tempo <- challenges %>%
-      filter(
-        season_name == input$Desa,
-        !is.na(winning_tribe),
-        winning_tribe != ""
-      )
+      filter(season_name == input$Desa)
     
     if (input$DesafioP != "Todos") {
       base_tempo <- base_tempo %>% filter(challenge_type == input$DesafioP)
     }
     if (input$Outronao != FALSE) {
-      base_tempo <- base_tempo %>% filter_out(winning_tribe == 'Outro')
+      base_tempo <- base_tempo %>% filter_out(winning_tribe == "Outro")
     }
+    
+    rotulo_tempo <- if (input$EixoTempo == "day") "Dia da temporada" else "Episódio"
     
     Vitorias_tempo <- base_tempo %>%
       distinct(season, episode, day, winning_tribe, .keep_all = TRUE) %>%
       arrange(.data[[input$EixoTempo]], episode, day) %>%
       group_by(winning_tribe) %>%
-      mutate(vitorias_acumuladas = row_number()) %>%
+      mutate(
+        vitorias_acumuladas = row_number(),
+        tooltip_txt = paste0(
+          "<b>", rotulo_tempo, ":</b> ", .data[[input$EixoTempo]], "<br>",
+          "<b>Vitórias acumuladas:</b> ", vitorias_acumuladas, "<br>",
+          "<b>Tribo:</b> ", winning_tribe
+        )
+      ) %>%
       ungroup()
     
-    ggplot(
+    p <- ggplot(
       Vitorias_tempo,
       aes(
         x = .data[[input$EixoTempo]],
@@ -174,9 +200,9 @@ server <- function(input, output, session) {
       )
     ) +
       geom_step(linewidth = 1) +
-      geom_point(size = 2.5) +
+      geom_point(aes(text = tooltip_txt), size = 2.5) +
       labs(
-        x = if (input$EixoTempo == "day") "Dia da temporada" else "Episódio",
+        x = rotulo_tempo,
         y = "Vitórias acumuladas",
         color = "Tribo",
         title = paste0("Evolução das vitórias - ", input$DesafioP)
@@ -192,8 +218,20 @@ server <- function(input, output, session) {
         axis.text.x = element_text(face = "bold", size = 12L, color = "#ffffff"),
         panel.grid = element_line(
           color = scales::alpha("#FFFFFF", 0.10),
-          linewidth = 0.3))
-  },bg = "transparent")
+          linewidth = 0.3
+        )
+      )
+    
+    ggplotly(p, tooltip = "text") %>%
+      layout(
+        hoverlabel = list(
+          bgcolor = "#2B1719",
+          bordercolor = "#9BB61B",
+          align = "left",
+          font = list(color = "#EAE6DF", size = 13)
+        )
+      )
+  })
   
   #grafico ranking ---------------------------------------------------------------------------------------------------------
   output$Grafico_ranking <- renderPlot({
@@ -249,7 +287,7 @@ server <- function(input, output, session) {
       coord_flip() +
       scale_fill_manual(
         values = c("reward" = "#3aacc9", "immunity" = "#3ac99e"),
-        labels = c("reward" = "Reward", "immunity" = "Imunidade"),
+        labels = c("reward" = "Recompensa", "immunity" = "Imunidade"),
         name = "Tipo"
       ) +
       scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
@@ -273,6 +311,35 @@ server <- function(input, output, session) {
         )
       )
   }, bg = "transparent")
+  
+  #atribuiçoes extras -------------------------------------------------------------------------------- nome da temporada
+    output$nome_Temp <- renderText({
+      req(input$Desa)
+      input$Desa })
+  #--------------------------------------------------------------------------------------------------- nome do vencedor
+    output$nome_Venc <- renderText({
+      req(input$Desa)
+      summary$full_name[summary$season_name == input$Desa] })
+  #--------------------------------------------------------------------------------------------------- nome do pais do vencedor
+    output$nome_PVenc <- renderText({
+      req(input$Desa)
+      summary$country[summary$season_name == input$Desa] }) 
+    
+  #--------------------------------------------------------------------------------------------------- personalidade do vencedor
+    output$Venc_pers <- renderText({
+      req(input$Desa)
+      NomesVencs <- summary$full_name[summary$season_name == input$Desa]
+      castaways$personality_type[castaways$season_name == input$Desa & castaways$full_name == NomesVencs] })
+  #--------------------------------------------------------------------------------------------------- Idade
+    output$Idade <- renderText({
+      req(input$Desa)
+      NomesVencs <- summary$full_name[summary$season_name == input$Desa]
+      castaways$age[castaways$season_name == input$Desa & castaways$full_name == NomesVencs] })
+  #--------------------------------------------------------------------------------------------------- Tribo do vencedor
+    output$Tribs_v <- renderText({
+      req(input$Desa)
+      NomesVencs <- summary$full_name[summary$season_name == input$Desa]
+      castaways$original_tribe[castaways$season_name == input$Desa & castaways$full_name == NomesVencs] })
+      
 }
-
 shinyApp(ui, server)
