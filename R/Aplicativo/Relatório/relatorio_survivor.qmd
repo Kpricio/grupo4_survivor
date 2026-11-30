@@ -1,0 +1,213 @@
+---
+title: "Uma Análise Estatística do Programa Survivor"
+subtitle: "CE302 — Elementos de Programação para Estatística"
+author:
+  - name: "Bruna Vitoria Moreira Vanzella"
+    affiliation: "Departamento de Estatística, UFPR"
+  - name: "Fabricio Bazilio Jaguszeski"
+    affiliation: "Departamento de Estatística, UFPR"
+  - name: "Lucas Figueiredo Soares"
+    affiliation: "Departamento de Estatística, UFPR"
+  - name: "Matheus Varistelo Mezzomo"
+    affiliation: "Departamento de Estatística, UFPR"
+  - name: "Iago Nahan Pelegrini Falavinha"
+    affiliation: "Departamento de Estatística, UFPR"
+date: today
+date-format: "DD/MM/YYYY"
+lang: pt-BR
+bibliography: referencias.bib
+csl: https://raw.githubusercontent.com/citation-style-language/styles/master/associacao-brasileira-de-normas-tecnicas.csl
+format:
+  html:
+    toc: true
+    toc-title: "Sumário"
+    toc-depth: 3
+    number-sections: true
+    theme: cosmo
+    code-fold: true
+    code-summary: "Ver código"
+    code-overflow: wrap
+    fig-cap-location: bottom
+    tbl-cap-location: top
+    embed-resources: true
+    include-in-header:
+      text: |
+        <style>
+        pre.sourceCode, code.sourceCode, pre, code {
+          white-space: pre-wrap !important;
+          overflow-wrap: anywhere !important;
+          word-break: break-all !important;
+        }
+        </style>
+  pdf:
+    toc: true
+    toc-title: "Sumário"
+    number-sections: true
+    documentclass: report
+    geometry:
+      - top=3cm
+      - bottom=2cm
+      - left=3cm
+      - right=2cm
+    fontsize: 12pt
+    linestretch: 1.5
+    fig-cap-location: bottom
+    tbl-cap-location: top
+    include-in-header:
+      text: |
+        \usepackage{indentfirst}
+        \setlength{\parindent}{1.25cm}
+        \renewcommand{\chaptername}{Capítulo}
+execute:
+  echo: true
+  warning: false
+  message: false
+  cache: false
+editor:
+  markdown:
+    wrap: 72
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+# Pacotes necessários
+library(tidyverse)
+library(knitr)
+library(kableExtra)
+library(ggplot2)
+library(scales)
+library(plotly)
+library(DT)
+
+# Configurações globais de gráficos
+theme_set(theme_minimal(base_size = 12))
+
+# Semente para reprodutibilidade
+set.seed(42)
+```
+
+# Introdução
+
+A análise do programa de TV *Survivor* representa grande visibilidade
+nas áreas de entretenimento e mídia, televisão e comunicação ou análise
+de audiência. Compreender o funcionamento e o direcionamento desses
+dados proporciona conhecimentos e conceitos sobre a identificação de
+fatores associados à vitória e ao desempenho das equipes, além de
+permitir compreender dinâmicas competitivas ao longo das temporadas e
+orientar estratégias de jogo e produção televisiva. Neste contexto, o
+presente trabalho propõe uma análise estatística exploratória dos dados
+referentes ao programa de TV *Survivor*, com o objetivo de analisar e
+compreender as tendências presentes no decorrer do programa, o
+desempenho dos competidores e de suas respectivas equipes, e a
+distribuição de localidade e visualizações.
+
+Os objetivos específicos desta análise são:
+
+-   Demonstrar valores quantitativos por meio de gráficos estatísticos;
+
+-   Identificar padrões e relações entre os valores, observações e
+    variáveis de interesse nas diversas tabelas;
+
+-   Demonstrar dados em uma correlação entre localidade, temporada e
+    participantes;
+
+-   Perceber o desenvolvimento das temporadas por meio de valores
+    qualitativos e quantitativos.
+
+Este relatório está organizado da seguinte forma: a @sec-metodos
+descreve os dados e métodos utilizados; a @sec-resultados apresenta os
+resultados e discussões; e a @sec-conclusao sintetiza os principais
+conceitos e dados adquiridos na análise.
+
+# Materiais e Métodos {#sec-metodos}
+
+## Conjunto de Dados
+
+Os dados analisados no presente trabalho têm origem no banco de dados
+*TidyTuesday* [@tidytuesday2021survivor], referentes ao programa de TV
+*Survivor*. A coleta de dados é feita a partir das primeiras 40
+temporadas (ou *seasons*), indicando nome dos participantes, traços de
+personalidade e características físicas, datas de estreia e
+encerramento, localidade, equipes e conceitos presentes no até então
+citado programa de TV.
+
+```{r}
+#| echo: false
+base_url <- "https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2021/2021-06-01/"
+```
+
+```{r}
+#| label: Dados_fundamentais
+#| echo: true
+
+summary     <- readr::read_csv(paste0(base_url, "summary.csv"))
+challenges  <- readr::read_csv(paste0(base_url, "challenges.csv"))
+castaways   <- readr::read_csv(paste0(base_url, "castaways.csv"))
+viewers     <- readr::read_csv(paste0(base_url, "viewers.csv"))
+jury_votes  <- readr::read_csv(paste0(base_url, "jury_votes.csv"))
+
+```
+
+```{r}
+#| label: Dados_data_sets
+#| include: false
+
+n_obs <- sum(nrow(castaways),nrow(challenges),nrow(jury_votes),nrow(summary),nrow(viewers))
+n_var <- sum(ncol(castaways),ncol(challenges),ncol(jury_votes),ncol(summary),ncol(viewers))
+
+n_sea <- length(unique(castaways$season_name))
+```
+
+Os conjuntos de dados são compostos em sua totalidade por `r n_obs`
+observações e `r n_var` variáveis. A variável de interesse principal,
+por se tratar de tabelas diferentes, *Season_name*, teria `r n_sea`
+valores diferentes, estando presente em todas as tabelas
+
+## Pré-processamento
+
+Para limpeza e organização, os data_sets foram reorganizados e
+comparados, apenas alterando os valores NA's do data_set *challenges.*
+
+```{r}
+#| label: preprocessamento
+
+tabelas <- list(
+  summary = summary,
+  challenges = challenges,
+  castaways = castaways,
+  viewers = viewers,
+  jury_votes = jury_votes
+)
+
+library(tidyverse)
+
+# Pega os nomes das colunas de cada base
+cols_summary    <- names(summary)
+cols_challenges <- names(challenges)
+cols_castaways  <- names(castaways)
+cols_viewers    <- names(viewers)
+cols_jury       <- names(jury_votes)
+
+# Descobre o maior número de colunas para alinhar o tamanho
+max_n <- max(
+  length(cols_summary),
+  length(cols_challenges),
+  length(cols_castaways),
+  length(cols_viewers),
+  length(cols_jury)
+)
+
+# Monta a tabela comparativa
+comparar <- tibble(
+  summary    = c(cols_summary,    rep(NA, max_n - length(cols_summary))),
+  challenges = c(cols_challenges, rep(NA, max_n - length(cols_challenges))),
+  castaways  = c(cols_castaways,  rep(NA, max_n - length(cols_castaways))),
+  viewers    = c(cols_viewers,    rep(NA, max_n - length(cols_viewers))),
+  jury_votes = c(cols_jury,       rep(NA, max_n - length(cols_jury)))
+)
+challenges[is.na(challenges)] <- "Outro"
+
+
+```
