@@ -1,10 +1,566 @@
 library(shiny)
-library(bslib)
 library(tidyverse)
+library(bslib)
 library(plotly)
 library(DT)
 
+# ---------------------------------------------------------------
+# PALETA (mude as cores aqui e o app inteiro acompanha)
+# ---------------------------------------------------------------
+pal <- list(
+  pepper = "#0F180A",  # Pinch of Pepper    -> texto e destaques escuros
+  forest = "#1F2D13",  # Darkest Forest     -> barra de navegação
+  nettle = "#384929",  # Nettle Green       -> tons escuros dos gradientes, cabeçalho de tabelas
+  hinter = "#37460F",  # Hinterlands Green  -> cor de apoio (caixas de valor)
+  death  = "#5A6A31",  # Deathworld Forest  -> cor principal (botões, títulos de cards)
+  specs  = "#838E57",  # Special Ops        -> tons médios, bordas
+  rejuv  = "#C6C7A6",  # Rejuvenate         -> fundo da página
+  cartao = "#EDEEDF"   # tom bem claro da Rejuvenate -> fundo dos cards
+)
+
+# ---------------------------------------------------------------
+# Dados (carregados uma única vez, usados por todas as abas)
+# ---------------------------------------------------------------
+base_url <- "https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2021/2021-06-01/"
+
+summary_df <- read_csv(paste0(base_url, "summary.csv"),    show_col_types = FALSE)
+viewers    <- read_csv(paste0(base_url, "viewers.csv"),    show_col_types = FALSE)
+castaways  <- read_csv(paste0(base_url, "castaways.csv"),  show_col_types = FALSE)
+jury_votes <- read_csv(paste0(base_url, "jury_votes.csv"), show_col_types = FALSE)
+challenges <- read_csv(paste0(base_url, "challenges.csv"), show_col_types = FALSE)
+
+# IMPORTANTE: confira os nomes das colunas com glimpse() e ajuste se preciso
 temporadas <- sort(unique(viewers$season))
+
+# Tipo de episódio: primeiro da temporada = Estreia, último = Final, resto = Normal
+viewers <- viewers %>%
+  group_by(season) %>%
+  mutate(tipo_ep = case_when(
+    episode == min(episode, na.rm = TRUE) ~ "Estreia",
+    episode == max(episode, na.rm = TRUE) ~ "Final",
+    TRUE                                  ~ "Normal"
+  )) %>%
+  ungroup()
+
+# Opções dos filtros de país e formato (vêm da base summary)
+paises   <- sort(unique(na.omit(summary_df$country)))
+formatos <- sort(unique(na.omit(summary_df$tribe_setup)))
+
+# ==== PARTE DO MATHEUS: dados da Visão geral e do Resumo da temporada ====
+# Todos os objetos começam com "mt_" para não conflitar com o resto do código.
+
+# audiência média pela tabela viewers (ignora vazios, inclui reuniões)
+mt_audiencia <- viewers %>%
+  group_by(season) %>%
+  summarise(episodios = n(),
+            sem_audiencia = sum(is.na(viewers)),
+            media = mean(viewers, na.rm = TRUE))
+
+mt_temporadas <- summary_df %>%
+  mutate(ano = as.integer(format(premiered, "%Y"))) %>%
+  left_join(mt_audiencia, by = "season") %>%
+  arrange(season)
+
+mt_opcoes <- setNames(mt_temporadas$season,
+                      paste(mt_temporadas$season, mt_temporadas$season_name, sep = " - "))
+
+# ---- Funções de estilo (usadas em todas as abas) ----
+mt_milhoes <- function(x) {
+  if (is.na(x)) return("sem dado")
+  paste(format(round(x, 2), nsmall = 2, decimal.mark = ","), "milhões")
+}
+
+# número com 2 casas e vírgula decimal
+mt_num <- function(x) {
+  if (is.na(x)) return("sem dado")
+  format(round(x, 2), nsmall = 2, decimal.mark = ",")
+}
+
+mt_titulo <- function(texto) {
+  card_header(
+    class = "bg-primary text-white",
+    tags$div(texto,
+             style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold; color: #FFFFFF;"))
+}
+
+mt_linha <- function(rotulo, valor) {
+  p(style = paste0("color: ", pal$pepper, "; font-weight: bold;"), paste(rotulo, "-", valor))
+}
+
+# tema dos gráficos ggplot (usado em todas as abas)
+mt_tema_grafico <- theme_minimal(base_size = 14) +
+  theme(
+    text = element_text(colour = pal$pepper, face = "bold"),
+    axis.text = element_text(colour = pal$pepper, face = "bold"),
+    axis.title = element_text(colour = pal$death),
+    panel.grid.major = element_line(colour = scales::alpha(pal$pepper, 0.12)),
+    panel.grid.minor = element_blank(),
+    panel.background = element_rect(fill = "transparent", colour = NA),
+    plot.background = element_rect(fill = "transparent", colour = NA),
+    legend.background = element_rect(fill = "transparent", colour = NA),
+    legend.position = "top")
+
+mt_altura <- function(n) max(380, 26 * n + 90)
+
+# gradiente da paleta (do verde mais escuro ao mais claro)
+mt_gradiente <- c(pal$pepper, pal$nettle, pal$death, pal$specs)
+
+# estilo das tabelas e caixas de valor
+mt_css <- tags$style(HTML(paste0("
+  .mt-tabela table { --bs-table-bg: ", pal$cartao, "; --bs-table-color: ", pal$pepper, ";
+                     --bs-table-border-color: ", pal$specs, "; margin: 0; }
+  .mt-tabela th, .mt-tabela td { background-color: ", pal$cartao, " !important;
+                                 color: ", pal$pepper, " !important; }
+  .mt-tabela th { color: ", pal$death, " !important; position: sticky; top: 0; }
+  .mt-caixas .bslib-value-box, .mt-caixas .bslib-value-box * { color: #FFFFFF !important; }
+")))
+
+mt_tabela <- function(id, altura = "420px") {
+  div(class = "mt-tabela", style = paste0("max-height:", altura, "; overflow:auto;"),
+      tableOutput(id))
+}
+
+# =================== MÓDULO: VISÃO GERAL ===================
+overviewUI <- function(id) {
+  ns <- NS(id)
+  div(
+    class = "p-3 mt-caixas",
+    mt_css,
+    layout_columns(
+      fill = FALSE,
+      value_box("Temporadas", nrow(mt_temporadas),
+                p(paste("estreias de", min(mt_temporadas$ano), "a", max(mt_temporadas$ano))),
+                theme = "primary"),
+      value_box("Episódios", nrow(viewers), p("registros, incluindo reuniões"), theme = "secondary"),
+      value_box("Audiência média", mt_milhoes(mean(viewers$viewers, na.rm = TRUE)),
+                p("de espectadores por episódio"), theme = "dark"),
+      value_box("Pessoas diferentes", n_distinct(castaways$full_name), p("por nome completo"),
+                theme = "primary")
+    ),
+    card(mt_titulo("Linha do tempo: audiência média por temporada"),
+         card_body(plotOutput(ns("g_tempo"), height = "380px")),
+         full_screen = TRUE),
+    layout_columns(
+      col_widths = c(4, 8),
+      card(mt_titulo("Destaque da temporada"),
+           card_body(selectInput(ns("temp"), "Temporada", choices = mt_opcoes, width = "100%"),
+                     uiOutput(ns("destaque"))),
+           full_screen = TRUE),
+      card(mt_titulo("Galeria de vencedores"),
+           card_body(mt_tabela(ns("tabela"))),
+           full_screen = TRUE)
+    )
+  )
+}
+
+overviewServer <- function(id) {
+  moduleServer(id, function(input, output, session) {
+    sel <- reactive(filter(mt_temporadas, season == as.integer(input$temp)))
+    
+    output$g_tempo <- renderPlot({
+      ggplot(mt_temporadas, aes(premiered, media)) +
+        geom_line(colour = pal$death, linewidth = 1) +
+        geom_point(colour = pal$death, size = 2.5) +
+        geom_point(data = sel(), colour = pal$pepper, size = 6) +
+        geom_text(aes(label = season), vjust = -1, size = 3.5, colour = pal$pepper) +
+        scale_x_date(date_breaks = "2 years", date_labels = "%Y") +
+        scale_y_continuous(limits = c(0, NA), expand = expansion(mult = c(0, 0.1))) +
+        labs(x = "Estreia", y = "Milhões de espectadores") +
+        mt_tema_grafico
+    }, bg = "transparent")
+    
+    output$destaque <- renderUI({
+      t <- sel()
+      tagList(
+        mt_linha("Ano de estreia", t$ano),
+        mt_linha("Vencedor(a)", t$full_name),
+        mt_linha("Placar final", t$final_vote),
+        mt_linha("Participantes", n_distinct(castaways$full_name[castaways$season == t$season])),
+        mt_linha("Episódios", t$episodios),
+        mt_linha("Audiência média", mt_milhoes(t$media)),
+        if (t$sem_audiencia > 0)
+          mt_linha("Registros sem audiência", t$sem_audiencia)
+      )
+    })
+    
+    output$tabela <- renderTable({
+      mt_temporadas %>%
+        transmute(Temporada = as.integer(season), Nome = season_name, Ano = ano,
+                  `Vencedor(a)` = full_name, `Vice(s)` = runner_ups,
+                  `Placar final` = final_vote)
+    }, width = "100%")
+  })
+}
+
+# =================== MÓDULO: RESUMO DA TEMPORADA ===================
+resumoUI <- function(id) {
+  ns <- NS(id)
+  div(
+    class = "p-3",
+    mt_css,
+    layout_columns(
+      col_widths = c(3, 3, 6),
+      card(card_body(selectInput(ns("temp"), "Temporada", choices = mt_opcoes))),
+      card(mt_titulo("Resumo da temporada"), card_body(uiOutput(ns("info")))),
+      card(mt_titulo("Tribos originais e resultado"),
+           card_body(plotOutput(ns("g_tribos"), height = "340px")),
+           full_screen = TRUE)
+    ),
+    card(mt_titulo("Caminho de cada participante pelas tribos"),
+         card_body(mt_tabela(ns("tab_tribos"))),
+         full_screen = TRUE),
+    layout_columns(
+      col_widths = c(6, 6),
+      card(mt_titulo("Votos recebidos"),
+           card_body(uiOutput(ns("ui_votos"))),
+           full_screen = TRUE),
+      card(mt_titulo("Votos do júri"),
+           card_body(uiOutput(ns("aviso_juri")), uiOutput(ns("ui_juri"))),
+           full_screen = TRUE)
+    )
+  )
+}
+
+resumoServer <- function(id) {
+  moduleServer(id, function(input, output, session) {
+    ns <- session$ns
+    info <- reactive(filter(mt_temporadas, season == as.integer(input$temp)))
+    
+    # uma linha por pessoa (o último registro de quem saiu mais de uma vez)
+    elenco <- reactive({
+      castaways %>%
+        filter(season == as.integer(input$temp)) %>%
+        arrange(order) %>%
+        group_by(full_name) %>%
+        slice_tail(n = 1) %>%
+        ungroup() %>%
+        mutate(
+          tribo = coalesce(original_tribe, "Sem registro"),
+          situacao = factor(case_when(
+            result == "Sole Survivor" ~ "Vencedor(a)",
+            grepl("runner-up", result, ignore.case = TRUE) ~ "Finalista",
+            TRUE ~ "Saiu antes do final"),
+            levels = c("Vencedor(a)", "Finalista", "Saiu antes do final")))
+    })
+    
+    juri <- reactive(filter(jury_votes, season == as.integer(input$temp)))
+    
+    output$info <- renderUI({
+      t <- info()
+      vencedor <- filter(elenco(), situacao == "Vencedor(a)")
+      tagList(
+        mt_linha("Vencedor(a)", t$full_name),
+        mt_linha("Tribo original", paste(vencedor$tribo, collapse = ", ")),
+        mt_linha("Participantes", nrow(elenco())),
+        mt_linha("Tribos originais",
+                 n_distinct(elenco()$original_tribe, na.rm = TRUE)),
+        mt_linha("Placar final", t$final_vote)
+      )
+    })
+    
+    output$g_tribos <- renderPlot({
+      ggplot(count(elenco(), tribo, situacao), aes(n, tribo, fill = situacao)) +
+        geom_col(position = position_stack(reverse = TRUE)) +
+        geom_text(aes(label = n, colour = situacao),
+                  position = position_stack(vjust = 0.5, reverse = TRUE),
+                  fontface = "bold") +
+        scale_fill_manual(values = c("Vencedor(a)" = pal$pepper, "Finalista" = pal$death,
+                                     "Saiu antes do final" = pal$specs)) +
+        scale_colour_manual(values = c("Vencedor(a)" = "#FFFFFF", "Finalista" = "#FFFFFF",
+                                       "Saiu antes do final" = pal$pepper),
+                            guide = "none") +
+        scale_x_continuous(breaks = function(l) unique(floor(pretty(l)))) +
+        labs(x = "Participantes", y = NULL, fill = NULL) +
+        mt_tema_grafico
+    }, bg = "transparent")
+    
+    output$tab_tribos <- renderTable({
+      elenco() %>%
+        arrange(tribo, desc(order)) %>%
+        transmute(Participante = full_name,
+                  `Tribo original` = tribo,
+                  `1ª troca` = swapped_tribe,
+                  `2ª troca` = swapped_tribe2,
+                  `Tribo após a fusão` = merged_tribe,
+                  Resultado = as.character(situacao))
+    }, na = "-", width = "100%")
+    
+    output$ui_votos <- renderUI(
+      plotOutput(ns("g_votos"), height = mt_altura(nrow(elenco()))))
+    
+    output$g_votos <- renderPlot({
+      ggplot(elenco(), aes(total_votes_received, reorder(full_name, total_votes_received))) +
+        geom_col(fill = pal$death) +
+        geom_text(aes(label = total_votes_received), hjust = -0.3, colour = pal$pepper) +
+        scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
+        labs(x = "Votos recebidos", y = NULL) +
+        mt_tema_grafico
+    }, bg = "transparent")
+    
+    output$aviso_juri <- renderUI({
+      totais <- juri() %>% group_by(finalist) %>% summarise(v = sum(vote))
+      placar <- paste(sort(totais$v, decreasing = TRUE), collapse = "-")
+      if (placar != info()$final_vote)
+        p(style = paste0("color: ", pal$pepper, "; font-weight: bold;"),
+          paste0("Atenção: os votos detalhados somam ", placar,
+                 ", mas o placar final registrado é ", info()$final_vote, "."))
+    })
+    
+    output$ui_juri <- renderUI(
+      plotOutput(ns("g_juri"), height = mt_altura(n_distinct(juri()$castaway))))
+    
+    output$g_juri <- renderPlot({
+      juri() %>%
+        ggplot(aes(finalist, castaway, fill = vote == 1)) +
+        geom_tile(colour = pal$cartao, linewidth = 1.5) +
+        geom_text(aes(label = ifelse(vote == 1, "Votou", "")),
+                  colour = "#FFFFFF", fontface = "bold") +
+        scale_fill_manual(values = c("TRUE" = pal$death,
+                                     "FALSE" = scales::alpha(pal$pepper, 0.08)),
+                          guide = "none") +
+        scale_x_discrete(position = "top") +
+        labs(x = "Finalista", y = "Jurado(a)") +
+        mt_tema_grafico + theme(panel.grid.major = element_blank())
+    }, bg = "transparent")
+  })
+}
+
+# =================== MÓDULO: DESAFIOS ===================
+# (código original da aba "Um", agora em módulo e no padrão visual do app)
+desafiosUI <- function(id) {
+  ns <- NS(id)
+  div(
+    class = "p-3 mt-caixas",
+    mt_css,
+    layout_columns(
+      col_widths = c(3, 3, 6),
+      card(
+        mt_titulo("Filtros"),
+        card_body(
+          selectInput(
+            inputId = ns("Desa"),
+            choices = unique(challenges$season_name),
+            selected = "Survivor: Borneo",
+            label = "Temporada"
+          ),
+          radioButtons(
+            inputId = ns("EixoTempo"),
+            label = "Eixo temporal",
+            choices = c("Episódio" = "episode", "Dia da temporada" = "day"),
+            selected = "episode"
+          ),
+          selectInput(
+            inputId = ns("DesafioP"),
+            label = "Desafio",
+            choices = c("Todos" = "Todos", sort(unique(na.omit(challenges$challenge_type)))),
+            selected = "Todos"
+          ),
+          checkboxInput(
+            inputId = ns("Outronao"),
+            label = "Desligar Valor 'Outro'",
+            value = FALSE
+          )
+        )
+      ),
+      card(mt_titulo("Resumo do ganhador"), card_body(uiOutput(ns("resumo")))),
+      card(mt_titulo("Vitórias por tribo"),
+           card_body(plotOutput(ns("Grafico_desafio"))),
+           full_screen = TRUE)
+    ),
+    layout_columns(
+      col_widths = c(6, 6),
+      card(mt_titulo("Evolução das vitórias"),
+           card_body(plotlyOutput(ns("Grafico_Tempo"))),
+           full_screen = TRUE),
+      card(mt_titulo("Ranking de vitórias por jogador"),
+           card_body(plotOutput(ns("Grafico_ranking"))),
+           full_screen = TRUE)
+    )
+  )
+}
+
+desafiosServer <- function(id) {
+  moduleServer(id, function(input, output, session) {
+    
+    # grafico desafio ------------------------------------------------------------
+    output$Grafico_desafio <- renderPlot({
+      req(input$Desa)
+      filtrodesafio <- challenges %>%
+        filter(season_name == input$Desa) %>%
+        distinct(season, episode, day, winning_tribe, .keep_all = TRUE)
+      
+      if (input$DesafioP != "Todos") {
+        filtrodesafio <- filtrodesafio %>% filter(challenge_type == input$DesafioP)
+      }
+      if (isTRUE(input$Outronao)) {
+        filtrodesafio <- filtrodesafio %>%
+          filter(is.na(winning_tribe) | winning_tribe != "Outro")
+      }
+      
+      ggplot(filtrodesafio) +
+        aes(x = winning_tribe) +
+        labs(title = paste0("Vitórias por Tribo - ", input$Desa), x = "Tribos", y = "Vitórias") +
+        geom_bar(fill = pal$death) +
+        geom_text(stat = "count", aes(label = after_stat(count)), vjust = -0.1,
+                  color = pal$pepper, fontface = "bold", size.unit = "cm", size = 0.5) +
+        mt_tema_grafico +
+        theme(panel.grid.major.x = element_blank()) +
+        facet_wrap(vars(season_name), scales = "free")
+    }, bg = "transparent")
+    
+    # grafico tempo --------------------------------------------------------------
+    output$Grafico_Tempo <- renderPlotly({
+      req(input$Desa, input$EixoTempo, input$DesafioP)
+      
+      base_tempo <- challenges %>%
+        filter(season_name == input$Desa)
+      
+      if (input$DesafioP != "Todos") {
+        base_tempo <- base_tempo %>% filter(challenge_type == input$DesafioP)
+      }
+      if (isTRUE(input$Outronao)) {
+        base_tempo <- base_tempo %>%
+          filter(is.na(winning_tribe) | winning_tribe != "Outro")
+      }
+      
+      rotulo_tempo <- if (input$EixoTempo == "day") "Dia da temporada" else "Episódio"
+      
+      Vitorias_tempo <- base_tempo %>%
+        distinct(season, episode, day, winning_tribe, .keep_all = TRUE) %>%
+        arrange(.data[[input$EixoTempo]], episode, day) %>%
+        group_by(winning_tribe) %>%
+        mutate(
+          vitorias_acumuladas = row_number(),
+          tooltip_txt = paste0(
+            "<b>", rotulo_tempo, ":</b> ", .data[[input$EixoTempo]], "<br>",
+            "<b>Vitórias acumuladas:</b> ", vitorias_acumuladas, "<br>",
+            "<b>Tribo:</b> ", winning_tribe
+          )
+        ) %>%
+        ungroup()
+      
+      # uma cor da paleta para cada tribo
+      cores_tribos <- colorRampPalette(mt_gradiente)(n_distinct(Vitorias_tempo$winning_tribe))
+      
+      p <- ggplot(
+        Vitorias_tempo,
+        aes(
+          x = .data[[input$EixoTempo]],
+          y = vitorias_acumuladas,
+          color = winning_tribe,
+          group = winning_tribe
+        )
+      ) +
+        geom_step(linewidth = 1) +
+        geom_point(aes(text = tooltip_txt), size = 2.5) +
+        scale_color_manual(values = cores_tribos) +
+        labs(
+          x = rotulo_tempo,
+          y = "Vitórias acumuladas",
+          color = "Tribo",
+          title = paste0("Evolução das vitórias - ", input$DesafioP)
+        ) +
+        mt_tema_grafico +
+        theme(legend.position = "right")
+      
+      ggplotly(p, tooltip = "text") %>%
+        layout(
+          hoverlabel = list(
+            bgcolor = pal$pepper,
+            bordercolor = pal$specs,
+            align = "left",
+            font = list(color = pal$cartao, size = 13)
+          )
+        )
+    })
+    
+    # grafico ranking ------------------------------------------------------------
+    output$Grafico_ranking <- renderPlot({
+      req(input$Desa, input$DesafioP)
+      
+      dados_filtrados <- challenges %>%
+        filter(season_name == input$Desa)
+      
+      if (input$DesafioP != "Todos") {
+        dados_filtrados <- dados_filtrados %>%
+          filter(challenge_type == input$DesafioP)
+      }
+      
+      if (isTRUE(input$Outronao)) {
+        dados_filtrados <- dados_filtrados %>%
+          filter(winners != "Outro")
+      }
+      
+      ranking_jogadores <- dados_filtrados %>%
+        distinct(season, episode, day, challenge_type, winners, .keep_all = TRUE) %>%
+        count(winners, challenge_type, name = "n_vitorias") %>%
+        group_by(winners) %>%
+        mutate(total = sum(n_vitorias)) %>%
+        ungroup()
+      
+      top_jogadores <- ranking_jogadores %>%
+        distinct(winners, total) %>%
+        arrange(desc(total), winners) %>%
+        slice_head(n = 15) %>%
+        pull(winners)
+      
+      ranking_jogadores <- ranking_jogadores %>%
+        filter(winners %in% top_jogadores)
+      
+      req(nrow(ranking_jogadores) > 0)
+      
+      totais <- ranking_jogadores %>%
+        distinct(winners, total)
+      
+      ggplot(
+        ranking_jogadores,
+        aes(x = reorder(winners, total), y = n_vitorias, fill = challenge_type)
+      ) +
+        geom_col(position = "stack", width = 0.7, color = pal$cartao) +
+        geom_text(
+          data = totais,
+          aes(x = winners, y = total, label = total),
+          hjust = -0.3,
+          fontface = "bold",
+          inherit.aes = FALSE,
+          color = pal$pepper
+        ) +
+        coord_flip() +
+        scale_fill_manual(
+          values = c("reward" = pal$specs, "immunity" = pal$death),
+          labels = c("reward" = "Recompensa", "immunity" = "Imunidade"),
+          name = "Tipo"
+        ) +
+        scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+        labs(
+          title = paste("Ranking de vitórias por jogador —", input$Desa),
+          x = NULL,
+          y = "Vitórias"
+        ) +
+        mt_tema_grafico
+    }, bg = "transparent")
+    
+    # resumo do ganhador ---------------------------------------------------------
+    output$resumo <- renderUI({
+      req(input$Desa)
+      t <- summary_df %>% filter(season_name == input$Desa)
+      g <- castaways %>%
+        filter(season_name == input$Desa, full_name == t$full_name) %>%
+        slice_tail(n = 1)
+      
+      tagList(
+        mt_linha("Temporada", input$Desa),
+        mt_linha("Ganhador", t$full_name),
+        mt_linha("Idade", g$age),
+        mt_linha("País de gravação", t$country),
+        mt_linha("Personalidade do ganhador", g$personality_type),
+        mt_linha("Tribo original", g$original_tribe)
+      )
+    })
+  })
+}
+
+# ==== PARTES DOS COLEGAS: Produção das temporadas e Perfil do elenco ====
 
 regiao_de <- function(pais) {
   case_when(
@@ -18,7 +574,7 @@ regiao_de <- function(pais) {
 }
 
 preparar_temporadas <- function(dados) {
-  dados %>%
+  dados |>
     mutate(
       dias_gravacao    = as.numeric(filming_ended - filming_started) + 1,
       dias_exibicao    = as.numeric(ended - premiered),
@@ -28,7 +584,7 @@ preparar_temporadas <- function(dados) {
 }
 
 preparar_elenco <- function(dados) {
-  dados %>%
+  dados |>
     mutate(
       resultado_grupo = case_when(
         str_detect(result, "Sole Survivor") ~ "Vencedor(a)",
@@ -41,80 +597,9 @@ preparar_elenco <- function(dados) {
     )
 }
 
-df_summary   <- summary %>% preparar_temporadas()
-df_castaways <- castaways %>% preparar_elenco()
-
-# Tema compartilhado
-
-cores <- list(
-  primaria   = "#C2410C",  
-  secundaria = "#0F766E",  
-  escura     = "#1F2A37",  
-  destaque   = "#F5B700",  
-  floresta   = "#0B3D3A", 
-  areia      = "#FAF7F2",  
-  neutra     = "#CBD5E1",  
-  vazio      = "#EADFCB"   #bege pra aqueles que não tem participante, todas as outras cores são temporárias
-)
-
-tema_survivor <- bs_theme(
-  version      = 5,
-  bg           = cores$areia,
-  fg           = cores$escura,
-  primary      = cores$primaria,
-  secondary    = cores$secundaria,
-  dark         = cores$floresta,
-  base_font    = font_google("Poppins"),
-  heading_font = font_google("Poppins")
-) %>%
-  bs_add_rules(paste0("
-    .navbar { background-color: ", cores$floresta, " !important; }
-    .navbar .navbar-brand { color: #F5EFE0 !important; font-weight: 600; }
-    .navbar .nav-link { color: #CFE3DF !important; }
-    .navbar .nav-link.active {
-      color: ", cores$destaque, " !important;
-      border-bottom: 2px solid ", cores$destaque, ";
-    }
-    .sidebar { background-color: #F3EDE0 !important; }
-    .card {
-      background-color: #FFFFFF;
-      border: none;
-      box-shadow: 0 2px 10px rgba(31, 42, 55, 0.08);
-    }
-    .card-header { background-color: transparent; font-weight: 600; }
-    .nav-tabs .nav-link.active {
-      color: ", cores$primaria, ";
-      border-bottom: 2px solid ", cores$primaria, ";
-    }
-    table.dataTable thead th {
-      background-color: ", cores$floresta, ";
-      color: #FFFFFF;
-      #bslib-full-screen-overlay {
-    background-color: #2B1719 !important;
-    }
-
-    .bslib-card[data-full-screen='true'],
-    .bslib-card[data-full-screen='true'] > .card-body {
-     background-color: transparent !important;
-    }
-
-    .bslib-full-screen-exit {
-    color: #9BB61B !important;
-    }
-
-    .bslib-full-screen-enter {
-    background-color: #2B1719 !important;
-    color: #EAE6DF !important;
-    }
-
-    .card label,
-    .card .control-label,
-    .card .form-check-label,
-    .card .shiny-input-container > label {
-    color: #EAE6DF !important;
-    }
-}
-  "))
+# antes vinham de data/summary.rds e data/castaways.rds; agora usam as bases já carregadas
+df_summary   <- summary_df |> preparar_temporadas()
+df_castaways <- castaways  |> preparar_elenco()
 
 opcoes_dt <- list(
   pageLength = 10,
@@ -122,28 +607,40 @@ opcoes_dt <- list(
   language   = list(url = "//cdn.datatables.net/plug-ins/1.13.6/i18n/pt-BR.json")
 )
 
-
-paleta <- function(n) {
-  grDevices::colorRampPalette(
-    c("#0F766E", "#5EAAA8", "#F5B700", "#E8590C", "#9A3412")
-  )(max(n, 2))
-}
-
+# estilo comum dos gráficos plotly (na paleta do app)
 estilo_plotly <- function(p) {
-  p %>%
+  p |>
     layout(
-      font          = list(family = "Poppins", color = cores$escura),
+      font          = list(family = "Helvetica, Arial, sans-serif", color = pal$pepper),
       paper_bgcolor = "rgba(0,0,0,0)",
       plot_bgcolor  = "rgba(0,0,0,0)",
-      hoverlabel    = list(font = list(family = "Poppins")),
-      xaxis         = list(gridcolor = "#E9ECEF", zerolinecolor = "#E9ECEF"),
-      yaxis         = list(gridcolor = "#E9ECEF", zerolinecolor = "#E9ECEF")
-    ) %>%
+      hoverlabel    = list(font = list(family = "Helvetica, Arial, sans-serif")),
+      xaxis         = list(gridcolor = "rgba(15,24,10,0.12)", zerolinecolor = "rgba(15,24,10,0.12)"),
+      yaxis         = list(gridcolor = "rgba(15,24,10,0.12)", zerolinecolor = "rgba(15,24,10,0.12)")
+    ) |>
     config(displaylogo = FALSE)
 }
 
-# primeira aba aba produção das temporadas
-# coordenadas países
+# escala de calor em tons de verde (do mais claro ao mais escuro)
+escala_calor <- list(
+  list(0,    pal$rejuv),
+  list(0.33, pal$specs),
+  list(0.66, pal$death),
+  list(1,    pal$pepper)
+)
+
+# cor dos estados/países sem dados
+cor_vazio <- "#E1E2CC"
+
+# quanto mais escuro, mais longe o participante chegou
+cores_res <- c(
+  "Vencedor(a)"                = pal$pepper,
+  "Finalista"                  = pal$death,
+  "Jurado"                     = pal$specs,
+  "Eliminado(a) antes do júri" = pal$rejuv
+)
+
+# ---------- Produção das temporadas ----------
 coords_pais <- data.frame(
   country = c("Malaysia", "Australia", "Kenya", "Polynesia", "Thailand", "Brazil",
               "Panama", "Vanuatu", "Guatemala", "China", "Palau", "Nicaragua",
@@ -161,18 +658,18 @@ metricas_globo <- c(
   "Primeira temporada gravada no país"        = "primeira"
 )
 
-ordem_tipo <- c("Novatos", "Veteranos", "Novatos e veteranos", "Outro")
-
 mod_temporadas_ui <- function(id, dados) {
   ns <- NS(id)
   
   div(
-    class = "p-3",
+    class = "p-3 mt-caixas",
+    mt_css,
     
     card(
+      mt_titulo("Filtros"),
       card_body(
         layout_columns(
-          col_widths = c(3, 3, 2, 2, 2),
+          col_widths = c(3, 3, 3, 3),
           sliderInput(ns("temporadas"), "Temporadas",
                       min = min(dados$season), max = max(dados$season),
                       value = range(dados$season), step = 1, sep = ""),
@@ -180,7 +677,7 @@ mod_temporadas_ui <- function(id, dados) {
                          choices = sort(unique(dados$country)),
                          multiple = TRUE,
                          options = list(placeholder = "Todos os países")),
-          selectInput(ns("metrica_globo"), "filtro das bolhas", choices = metricas_globo),
+          selectInput(ns("metrica_globo"), "Filtro das bolhas", choices = metricas_globo),
           radioButtons(ns("projecao"), "Mapa",
                        choices = c("Globo 3D" = "globo", "Plano" = "plano"),
                        inline = TRUE)
@@ -189,18 +686,20 @@ mod_temporadas_ui <- function(id, dados) {
     ),
     
     card(
-      full_screen = TRUE,
-      card_header("Onde 'Survivor' foi gravado"),
-      p(class = "text-muted px-3 mb-0",
-        "Arraste para girar o globo. Tamanho da bolha = temporadas gravadas no país."),
-      textOutput(ns("nota_mapa"), container = function(...) p(class = "text-muted px-3 mb-0", ...)),
-      plotlyOutput(ns("globo"), height = "600px")
+      mt_titulo("Onde 'Survivor' foi gravado"),
+      card_body(
+        p(class = "text-muted mb-0",
+          "Arraste para girar o globo. Tamanho da bolha = temporadas gravadas no país."),
+        textOutput(ns("nota_mapa"), container = function(...) p(class = "text-muted mb-0", ...)),
+        plotlyOutput(ns("globo"), height = "600px")
+      ),
+      full_screen = TRUE
     ),
     
     card(
-      full_screen = TRUE,
-      card_header("Painel por país de gravação"),
-      DTOutput(ns("tabela"))
+      mt_titulo("Painel por país de gravação"),
+      card_body(DTOutput(ns("tabela"))),
+      full_screen = TRUE
     )
   )
 }
@@ -210,10 +709,9 @@ mod_temporadas_server <- function(id, dados) {
     
     filtrado <- reactive({
       req(input$temporadas)
-      d <- dados %>%
+      d <- dados |>
         filter(season >= input$temporadas[1], season <= input$temporadas[2])
-      if (!is.null(input$paises)) d <- d %>% filter(country %in% input$paises)
-      if (!is.null(input$tipo))   d <- d %>% filter(tipo_elenco %in% input$tipo)
+      if (!is.null(input$paises)) d <- d |> filter(country %in% input$paises)
       d
     })
     
@@ -226,12 +724,12 @@ mod_temporadas_server <- function(id, dados) {
     
     # globo 3d
     output$globo <- renderPlotly({
-      d <- filtrado() %>% arrange(season); req(nrow(d) > 0)
+      d <- filtrado() |> arrange(season); req(nrow(d) > 0)
       met <- input$metrica_globo
       rot <- names(metricas_globo)[metricas_globo == met]
       
-      p <- d %>%
-        group_by(country) %>%
+      p <- d |>
+        group_by(country) |>
         summarise(
           temporadas = n(),
           lista      = paste(season, collapse = ", "),
@@ -239,8 +737,8 @@ mod_temporadas_server <- function(id, dados) {
           gap_medio  = round(mean(dias_ate_estreia, na.rm = TRUE)),
           primeira   = min(season),
           .groups = "drop"
-        ) %>%
-        left_join(coords_pais, by = "country") %>%
+        ) |>
+        left_join(coords_pais, by = "country") |>
         filter(!is.na(lat))
       req(nrow(p) > 0)
       
@@ -261,24 +759,24 @@ mod_temporadas_server <- function(id, dados) {
               marker = list(size = ~tam, color = ~z, colorscale = escala_calor,
                             showscale = TRUE, colorbar = list(title = rot, len = 0.7),
                             opacity = 0.92,
-                            line = list(color = "white", width = 1.5))) %>%
+                            line = list(color = "white", width = 1.5))) |>
         layout(geo = list(
           projection = proj,
-          showland = TRUE, landcolor = "#E9E1D0",
-          showocean = TRUE, oceancolor = "#D6ECEA",
+          showland = TRUE, landcolor = pal$rejuv,
+          showocean = TRUE, oceancolor = pal$cartao,
           showcountries = TRUE, countrycolor = "#FFFFFF",
-          showcoastlines = TRUE, coastlinecolor = "#C9BFA8",
+          showcoastlines = TRUE, coastlinecolor = pal$specs,
           bgcolor = "rgba(0,0,0,0)"),
-          margin = list(l = 0, r = 0, t = 0, b = 0)) %>%
+          margin = list(l = 0, r = 0, t = 0, b = 0)) |>
         estilo_plotly()
     })
     
     # tabela
     output$tabela <- renderDT({
-      d <- filtrado() %>% arrange(season); req(nrow(d) > 0)
+      d <- filtrado() |> arrange(season); req(nrow(d) > 0)
       
-      res <- d %>%
-        group_by(country) %>%
+      res <- d |>
+        group_by(country) |>
         summarise(
           temporadas = n(),
           lista      = paste(season, collapse = ", "),
@@ -286,8 +784,8 @@ mod_temporadas_server <- function(id, dados) {
           gap        = round(mean(dias_ate_estreia, na.rm = TRUE)),
           grav       = round(mean(dias_gravacao, na.rm = TRUE), 1),
           .groups = "drop"
-        ) %>%
-        arrange(desc(temporadas), country) %>%
+        ) |>
+        arrange(desc(temporadas), country) |>
         select(
           "País"                                 = country,
           "Temporadas"                           = temporadas,
@@ -307,29 +805,15 @@ mod_temporadas_server <- function(id, dados) {
       }
       
       datatable(res, rownames = FALSE, class = "hover compact",
-                options = modifyList(opcoes_dt, list(pageLength = 8, dom = "tp"))) %>%
-        barra("Temporadas", "#F5B700") %>%
-        barra("Intervalo médio até a estreia (dias)", "#9CCFC9") %>%
-        barra("Duração média da gravação (dias)", "#E7D6BD")
+                options = modifyList(opcoes_dt, list(pageLength = 8, dom = "tp"))) |>
+        barra("Temporadas", pal$specs) |>
+        barra("Intervalo médio até a estreia (dias)", pal$rejuv) |>
+        barra("Duração média da gravação (dias)", "#D5D6BA")
     })
   })
 }
-# perfil do elenco
-cores_res <- c(
-  "Vencedor(a)"                = "#F5B700",  # todas as cores são temporárias
-  "Finalista"                  = "#C2410C",  
-  "Jurado"                     = "#0F766E",  
-  "Eliminado(a) antes do júri" = "#CBD5E1"   
-)
 
-escala_calor <- list(
-  list(0,    "#FFF7E6"),
-  list(0.25, "#FDD069"),
-  list(0.5,  "#F28C28"),
-  list(0.75, "#C2410C"),
-  list(1,    "#7C2D12")
-)
-
+# ---------- Perfil do elenco ----------
 metricas_mapa <- c(
   "Número de participantes" = "participantes",
   "Idade média"             = "idade_media",
@@ -337,14 +821,14 @@ metricas_mapa <- c(
   "Número de vencedores"    = "vencedores"
 )
 
-# Resume o elenco por estado 
+# Resume o elenco por estado
 resumir_estados <- function(d) {
-  d %>%
-    filter(!is.na(state)) %>%
+  d |>
+    filter(!is.na(state)) |>
     mutate(sigla = ifelse(state == "District of Columbia", "DC",
-                          state.abb[match(state, state.name)])) %>%
-    filter(!is.na(sigla)) %>%
-    group_by(state, sigla) %>%
+                          state.abb[match(state, state.name)])) |>
+    filter(!is.na(sigla)) |>
+    group_by(state, sigla) |>
     summarise(
       participantes = n(),
       idade_media   = round(mean(age, na.rm = TRUE), 1),
@@ -353,70 +837,87 @@ resumir_estados <- function(d) {
       .groups = "drop"
     )
 }
+
 mod_elenco_ui <- function(id, dados) {
   ns <- NS(id)
   idades <- range(dados$age, na.rm = TRUE)
   
-  layout_sidebar(
-    sidebar = sidebar(
-      title = "Filtros",
-      sliderInput(ns("temporadas"), "Temporadas",
-                  min = min(dados$season), max = max(dados$season),
-                  value = range(dados$season), step = 1, sep = ""),
-      sliderInput(ns("idade"), "Faixa de idade",
-                  min = idades[1], max = idades[2], value = idades, step = 1),
-      selectizeInput(ns("personalidade"), "Tipo de personalidade",
-                     choices = sort(unique(na.omit(dados$personality_type))),
-                     multiple = TRUE,
-                     options = list(placeholder = "Todos os tipos")),
-      selectizeInput(ns("resultado"), "Resultado",
-                     choices = names(cores_res),
-                     multiple = TRUE,
-                     options = list(placeholder = "Todos os resultados")),
-      hr(),
-      selectInput(ns("metrica_mapa"), "Mapa: o que colorir", choices = metricas_mapa),
-      radioButtons(ns("modo_calor"), "Grade: mostrar",
-                   choices = c("Percentual da linha" = "pct", "Número de pessoas" = "n")),
-      checkboxInput(ns("pontos"), "Violino: mostrar cada participante", value = TRUE)
-    ),
-    
+  div(
+    class = "p-3 mt-caixas",
+    mt_css,
     layout_columns(
-      fill = FALSE,
-      value_box("Participantes", textOutput(ns("vb_n")), theme = "primary"),
-      value_box("Idade média", textOutput(ns("vb_media")), theme = "secondary"),
-      value_box("Estado mais frequente", textOutput(ns("vb_estado")), theme = "dark"),
-      value_box("Personalidade mais comum", textOutput(ns("vb_pers")), theme = "primary")
-    ),
-    
-    navset_card_tab(
-      full_screen = TRUE,
-      title = "Quem participa de 'Survivor'?",
+      col_widths = c(4, 8),
       
-      nav_panel(
-        "De onde vêm",
-        p(class = "text-muted",
-          "Mapa de calor dos estados de origem. Passe o mouse para ver os detalhes de cada estado. Estados em bege não tiveram participantes com os filtros atuais."),
-        plotlyOutput(ns("mapa"), height = "460px"),
-        h6("Ranking de estados"),
-        DTOutput(ns("tabela_estados"))
+      # coluna esquerda: filtros
+      card(
+        mt_titulo("Filtros"),
+        card_body(
+          sliderInput(ns("temporadas"), "Temporadas",
+                      min = min(dados$season), max = max(dados$season),
+                      value = range(dados$season), step = 1, sep = ""),
+          sliderInput(ns("idade"), "Faixa de idade",
+                      min = idades[1], max = idades[2], value = idades, step = 1),
+          selectizeInput(ns("personalidade"), "Tipo de personalidade",
+                         choices = sort(unique(na.omit(dados$personality_type))),
+                         multiple = TRUE,
+                         options = list(placeholder = "Todos os tipos")),
+          selectizeInput(ns("resultado"), "Resultado",
+                         choices = names(cores_res),
+                         multiple = TRUE,
+                         options = list(placeholder = "Todos os resultados")),
+          hr(),
+          selectInput(ns("metrica_mapa"), "Mapa: o que colorir", choices = metricas_mapa),
+          radioButtons(ns("modo_calor"), "Grade: mostrar",
+                       choices = c("Percentual da linha" = "pct", "Número de pessoas" = "n")),
+          checkboxInput(ns("pontos"), "Violino: mostrar cada participante", value = TRUE)
+        )
       ),
       
-      nav_panel(
-        "Personalidade × resultado",
-        p(class = "text-muted",
-          "Cada linha é um tipo de personalidade. A cor mostra a intensidade relativa dentro de cada coluna; os números são os valores reais."),
-        plotlyOutput(ns("mapa_calor"), height = "600px"),
-        h6("Resumo por tipo de personalidade"),
-        DTOutput(ns("tabela_pers"))
-      ),
-      
-      nav_panel(
-        "Idade e resultado",
-        p(class = "text-muted",
-          "Distribuição de idade de quem venceu, chegou à final, ao júri ou foi eliminado antes. A linha tracejada é a média."),
-        plotlyOutput(ns("violino"), height = "460px"),
-        h6("Participantes"),
-        DTOutput(ns("tabela"))
+      # coluna direita: caixas de valor e análises
+      layout_columns(
+        col_widths = 12,
+        layout_columns(
+          fill = FALSE,
+          value_box("Participantes", textOutput(ns("vb_n")), theme = "primary"),
+          value_box("Idade média", textOutput(ns("vb_media")), theme = "secondary"),
+          value_box("Estado mais frequente", textOutput(ns("vb_estado")), theme = "dark"),
+          value_box("Personalidade mais comum", textOutput(ns("vb_pers")), theme = "primary")
+        ),
+        
+        card(
+          mt_titulo("Quem participa de 'Survivor'?"),
+          card_body(
+            navset_tab(
+              nav_panel(
+                "De onde vêm",
+                p(class = "text-muted",
+                  "Mapa de calor dos estados de origem. Passe o mouse para ver os detalhes de cada estado. Estados em bege claro não tiveram participantes com os filtros atuais."),
+                plotlyOutput(ns("mapa"), height = "460px"),
+                h6("Ranking de estados"),
+                DTOutput(ns("tabela_estados"))
+              ),
+              
+              nav_panel(
+                "Personalidade × resultado",
+                p(class = "text-muted",
+                  "Cada linha é um tipo de personalidade. A cor mostra a intensidade relativa dentro de cada coluna; os números são os valores reais."),
+                plotlyOutput(ns("mapa_calor"), height = "600px"),
+                h6("Resumo por tipo de personalidade"),
+                DTOutput(ns("tabela_pers"))
+              ),
+              
+              nav_panel(
+                "Idade e resultado",
+                p(class = "text-muted",
+                  "Distribuição de idade de quem venceu, chegou à final, ao júri ou foi eliminado antes. A linha tracejada é a média."),
+                plotlyOutput(ns("violino"), height = "460px"),
+                h6("Participantes"),
+                DTOutput(ns("tabela"))
+              )
+            )
+          ),
+          full_screen = TRUE
+        )
       )
     )
   )
@@ -427,14 +928,14 @@ mod_elenco_server <- function(id, dados) {
     
     filtrado <- reactive({
       req(input$temporadas, input$idade)
-      d <- dados %>%
+      d <- dados |>
         filter(season >= input$temporadas[1], season <= input$temporadas[2],
                age >= input$idade[1], age <= input$idade[2])
       if (!is.null(input$personalidade)) {
-        d <- d %>% filter(personality_type %in% input$personalidade)
+        d <- d |> filter(personality_type %in% input$personalidade)
       }
       if (!is.null(input$resultado)) {
-        d <- d %>% filter(resultado_grupo %in% input$resultado)
+        d <- d |> filter(resultado_grupo %in% input$resultado)
       }
       d
     })
@@ -459,7 +960,7 @@ mod_elenco_server <- function(id, dados) {
       names(sort(table(p), decreasing = TRUE))[1]
     })
     
-    # heatmap
+    # mapa de calor dos estados
     output$mapa <- renderPlotly({
       e <- por_estado(); req(nrow(e) > 0)
       met <- input$metrica_mapa
@@ -471,45 +972,45 @@ mod_elenco_server <- function(id, dados) {
                       "Chegaram ao júri: ", e$pct_juri, "%<br>",
                       "Vencedores: ", e$vencedores)
       
-      # aqueles que estão sem nenhum participante no filtro atual
+      # estados sem nenhum participante no filtro atual
       todos <- data.frame(
         sigla = c(state.abb, "DC"),
         state = c(state.name, "District of Columbia")
       )
-      vazios <- todos %>% filter(!sigla %in% e$sigla)
+      vazios <- todos |> filter(!sigla %in% e$sigla)
       vazios$z <- 0
       vazios$tip <- paste0("<b>", vazios$state, "</b><br>Sem participantes")
       
       p <- plot_ly()
       
-      # c1 estados sem participantes 
+      # camada 1: estados sem participantes
       if (nrow(vazios) > 0) {
-        p <- p %>%
+        p <- p |>
           add_trace(data = vazios, type = "choropleth", locationmode = "USA-states",
                     locations = ~sigla, z = ~z,
-                    colorscale = list(list(0, cores$vazio), list(1, cores$vazio)),
+                    colorscale = list(list(0, cor_vazio), list(1, cor_vazio)),
                     showscale = FALSE, text = ~tip, hoverinfo = "text",
                     marker = list(line = list(color = "white", width = 1)))
       }
       
-      # c2 estados com participantes (escala de calor)
-      p %>%
+      # camada 2: estados com participantes (escala de calor)
+      p |>
         add_trace(data = e, type = "choropleth", locationmode = "USA-states",
                   locations = ~sigla, z = ~z, text = ~tip, hoverinfo = "text",
                   colorscale = escala_calor,
                   marker = list(line = list(color = "white", width = 1)),
-                  colorbar = list(title = rot)) %>%
+                  colorbar = list(title = rot)) |>
         layout(geo = list(scope = "usa",
                           projection = list(type = "albers usa"),
                           showlakes = TRUE, lakecolor = "#FFFFFF",
-                          bgcolor = "rgba(0,0,0,0)", landcolor = cores$vazio),
-               margin = list(l = 0, r = 0, t = 0, b = 0)) %>%
+                          bgcolor = "rgba(0,0,0,0)", landcolor = cor_vazio),
+               margin = list(l = 0, r = 0, t = 0, b = 0)) |>
         estilo_plotly()
     })
     
     output$tabela_estados <- renderDT({
-      d <- por_estado() %>%
-        arrange(desc(participantes)) %>%
+      d <- por_estado() |>
+        arrange(desc(participantes)) |>
         select(
           "Estado"               = state,
           "Participantes"        = participantes,
@@ -520,24 +1021,24 @@ mod_elenco_server <- function(id, dados) {
       datatable(d, rownames = FALSE, options = opcoes_dt)
     })
     
-    # grade de calor 
+    # grade de calor
     output$mapa_calor <- renderPlotly({
-      d <- filtrado() %>% filter(!is.na(personality_type)); req(nrow(d) > 0)
+      d <- filtrado() |> filter(!is.na(personality_type)); req(nrow(d) > 0)
       niveis <- names(cores_res)
       modo <- input$modo_calor
       
-      cont <- d %>%
-        mutate(resultado_grupo = as.character(resultado_grupo)) %>%
-        count(personality_type, resultado_grupo) %>%
-        tidyr::complete(personality_type, resultado_grupo = niveis, fill = list(n = 0)) %>%
-        group_by(personality_type) %>%
-        mutate(total = sum(n), pct = n / total * 100) %>%
+      cont <- d |>
+        mutate(resultado_grupo = as.character(resultado_grupo)) |>
+        count(personality_type, resultado_grupo) |>
+        tidyr::complete(personality_type, resultado_grupo = niveis, fill = list(n = 0)) |>
+        group_by(personality_type) |>
+        mutate(total = sum(n), pct = n / total * 100) |>
         ungroup()
       
       cont$valor <- if (modo == "pct") cont$pct else cont$n
-      cont <- cont %>%
-        group_by(resultado_grupo) %>%
-        mutate(intensidade = ifelse(max(valor) > 0, valor / max(valor), 0)) %>%
+      cont <- cont |>
+        group_by(resultado_grupo) |>
+        mutate(intensidade = ifelse(max(valor) > 0, valor / max(valor), 0)) |>
         ungroup()
       
       cont$rotulo <- if (modo == "pct") paste0(round(cont$valor), "%") else as.character(cont$n)
@@ -545,31 +1046,31 @@ mod_elenco_server <- function(id, dados) {
                          cont$resultado_grupo, ": ", cont$n, " de ", cont$total,
                          " (", round(cont$pct, 1), "%)")
       
-      ordem <- cont %>% distinct(personality_type, total) %>%
-        arrange(desc(total)) %>% pull(personality_type)
+      ordem <- cont |> distinct(personality_type, total) |>
+        arrange(desc(total)) |> pull(personality_type)
       
       anot <- lapply(seq_len(nrow(cont)), function(i) {
         list(x = cont$resultado_grupo[i], y = cont$personality_type[i],
              text = cont$rotulo[i], showarrow = FALSE,
              font = list(size = 12,
-                         color = if (cont$intensidade[i] > 0.55) "white" else cores$escura))
+                         color = if (cont$intensidade[i] > 0.5) "white" else pal$pepper))
       })
       
       plot_ly(cont, x = ~resultado_grupo, y = ~personality_type, z = ~intensidade,
               type = "heatmap", colorscale = escala_calor, showscale = FALSE,
-              xgap = 3, ygap = 3, text = ~tip, hoverinfo = "text") %>%
+              xgap = 3, ygap = 3, text = ~tip, hoverinfo = "text") |>
         layout(annotations = anot,
                xaxis = list(title = "", side = "top",
                             categoryorder = "array", categoryarray = niveis),
                yaxis = list(title = "", categoryorder = "array",
-                            categoryarray = rev(ordem))) %>%
+                            categoryarray = rev(ordem))) |>
         estilo_plotly()
     })
     
     output$tabela_pers <- renderDT({
-      d <- filtrado() %>%
-        filter(!is.na(personality_type)) %>%
-        group_by(personality_type) %>%
+      d <- filtrado() |>
+        filter(!is.na(personality_type)) |>
+        group_by(personality_type) |>
         summarise(
           participantes = n(),
           vencedores    = sum(resultado_grupo == "Vencedor(a)"),
@@ -577,8 +1078,8 @@ mod_elenco_server <- function(id, dados) {
           jurados       = sum(resultado_grupo == "Jurado"),
           pct_juri      = round(mean(resultado_grupo != "Eliminado(a) antes do júri") * 100, 1),
           .groups = "drop"
-        ) %>%
-        arrange(desc(participantes)) %>%
+        ) |>
+        arrange(desc(participantes)) |>
         select(
           "Personalidade"        = personality_type,
           "Participantes"        = participantes,
@@ -590,9 +1091,9 @@ mod_elenco_server <- function(id, dados) {
       datatable(d, rownames = FALSE, options = opcoes_dt)
     })
     
-    # violino 
+    # violino
     output$violino <- renderPlotly({
-      d <- filtrado() %>% filter(!is.na(age)); req(nrow(d) > 0)
+      d <- filtrado() |> filter(!is.na(age)); req(nrow(d) > 0)
       d$grupo <- as.character(d$resultado_grupo)
       d$tip <- paste0(d$full_name, " (temp. ", d$season, ")")
       
@@ -603,17 +1104,17 @@ mod_elenco_server <- function(id, dados) {
               points = if (isTRUE(input$pontos)) "all" else FALSE,
               jitter = 0.35, pointpos = 0,
               marker = list(opacity = 0.5, size = 4),
-              text = ~tip, hoverinfo = "y+text") %>%
+              text = ~tip, hoverinfo = "y+text") |>
         layout(showlegend = FALSE,
                xaxis = list(title = "", categoryorder = "array",
                             categoryarray = names(cores_res)),
-               yaxis = list(title = "Idade")) %>%
+               yaxis = list(title = "Idade")) |>
         estilo_plotly()
     })
     
     output$tabela <- renderDT({
-      d <- filtrado() %>%
-        arrange(season, order) %>%
+      d <- filtrado() |>
+        arrange(season, order) |>
         select(
           "Temporada"         = season,
           "Participante"      = full_name,
@@ -629,567 +1130,240 @@ mod_elenco_server <- function(id, dados) {
     })
   })
 }
+
+# ---------------------------------------------------------------
+# Tema (único para o app inteiro)
+# ---------------------------------------------------------------
+tema_survivor <- bs_theme(
+  version = 5,
+  bg        = pal$rejuv,
+  fg        = pal$pepper,
+  primary   = pal$death,
+  secondary = pal$hinter,
+  info      = pal$specs,
+  dark      = pal$pepper,
+  base_font    = font_collection("Helvetica", "Arial", "sans-serif"),
+  heading_font = font_google("Bebas Neue", local = FALSE)
+) %>%
+  bs_add_rules(paste0("
+    .navbar { background-color: ", pal$forest, " !important; }
+    .navbar .navbar-brand, .navbar .nav-link { color: ", pal$rejuv, " !important; }
+    .navbar .nav-link.active, .navbar .nav-link:hover { color: #FFFFFF !important; }
+    .card { --bs-card-bg: ", pal$cartao, "; --bs-card-border-color: ", pal$specs, "; }
+    table.dataTable thead th { background-color: ", pal$nettle, "; color: #FFFFFF; }
+    #bslib-full-screen-overlay { background-color: ", pal$rejuv, " !important; }
+    .bslib-full-screen-exit { color: ", pal$death, " !important; }
+  "))
+
+# ---------------------------------------------------------------
+# UI
+# ---------------------------------------------------------------
 ui <- page_navbar(
-  title = tags$span(
-    "Survivors!",
-    style = "color: #ffffff; font-family: 'Georgia', serif; font-size: 1.4rem;
-    font-weight: 1000; text-align: center;"
-                   ),
-  theme = bs_theme(fg = "#14B09A", primary = "#5C8D4E", 
-                   info = "#6B5335", font_scale = NULL, `enable-gradients` = TRUE, 
-                   `enable-shadows` = TRUE, preset = "solar", bg = "#2B1719",
-                   "navbar-bg" = "#2B1719", "navbar-dark_brand_color" = "#1B3B2B",
-                   "navbar-dark-color" = "#FFFFFF", "navbar-dark-active-color" = "#9BB61B",
-                   "card-color" = "#2B1719", "card-cap-color" = "#2B1719") %>%
-    bs_add_rules("
-  #bslib-full-screen-overlay {
-    background-color: #2B1719 !important;
-  }
-
-  .bslib-card[data-full-screen='true'],
-  .bslib-card[data-full-screen='true'] > .card-body {
-    background-color: transparent !important;
-  }
-
-  .bslib-full-screen-exit {
-    color: #9BB61B !important;
-  }
-
-  .bslib-full-screen-enter {
-    background-color: #2B1719 !important;
-    color: #EAE6DF !important;
-  }
-
-  .card label,
-  .card .control-label,
-  .card .form-check-label,
-  .card .shiny-input-container > label {
-    color: #EAE6DF !important;
-  }
-"),
-  inverse = TRUE,
+  title = tags$span("Survivors!",
+                    style = "color: #ffffff; font-family: 'Georgia', serif; font-size: 1.4rem; font-weight: 1000;"),
+  theme = tema_survivor,
   fillable = FALSE,
   
+  # Abas do Matheus --------------------------------------------------
+  nav_panel("Visão geral",          overviewUI("visao")),
+  nav_panel("Resumo da temporada",  resumoUI("resumo")),
   
+  # Desafios -----------------------------------------------------------
+  nav_panel("Desafios",             desafiosUI("desafios")),
   
-  #PAINEL 1 um ------------------------------------------------------------------------------------------
-  
-  nav_panel(title = "Um",
-            layout_columns(
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 1",
-                   style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                        )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE),
-              
-              card(card_header(
-                tags$div(
-                   "TITULO CARD 2",
-                   style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                        )),
-                
-                 card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE),
-              
-              card(card_header(
-                tags$div(
-                   "TITULO CARD 3",
-                    style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                        )),
-                
-                 card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE)),
-            
-            card(card_header(
-                 tags$div(
-                    "TITULO CARD 4",
-                    style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                        )),
-                 
-                 card_body(p("lorem ipsum dolor sit amet")),
-                 
-                 full_screen = TRUE)
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            ),
-            
-            
-            
-            
-  
-  #PAINEL 2 dois ------------------------------------------------------------------------------------------
-  
-  tabPanel("Audiência por temporada",
-           sidebarLayout(
-             sidebarPanel(
-               selectizeInput("temps_aud", "Temporadas:", choices = temporadas,
-                              selected = c(1, 20, 40), multiple = TRUE)
-             ),
-             mainPanel(
-               uiOutput("medias_aud"),
-               plotOutput("plot_audiencia", click = "click_ep"),
-               helpText("Clique em um ponto para ver os detalhes do episódio."),
-               uiOutput("info_episodio")
-             )
-           )
-  ),
-  
-  
-  
-  #PAINEL 3 tres ------------------------------------------------------------------------------------------
-  
-  tabPanel("Estreia, final e reunião",
-           sidebarLayout(
-             sidebarPanel(
-               radioButtons("var_y", "Comparar a audiência da estreia com:",
-                            choices = c("Final" = "viewers_finale",
-                                        "Reunião" = "viewers_reunion",
-                                        "Média da temporada" = "viewers_mean")),
-               checkboxInput("mostrar_reta", "Mostrar reta de regressão", TRUE),
-               radioButtons("metodo_cor", "Método de correlação:",
-                            choices = c("Pearson" = "pearson", "Spearman" = "spearman")),
-               sliderInput("temp_min", "Usar temporadas a partir da:",
-                           min = min(temporadas), max = max(temporadas) - 5,
-                           value = min(temporadas), step = 1)
-             ),
-             mainPanel(
-               plotOutput("plot_estreia", click = "click_temp"),
-               helpText("Clique em um ponto para ver os detalhes da temporada."),
-               uiOutput("info_temporada"),
-               uiOutput("cor_estreia")
-             ))),
-  
-  #PAINEL 4 quatro ----------------------------------------------------------------------------------------------------
-  
+  # Produção das temporadas e perfil do elenco -------------------------
   nav_panel("Produção das temporadas", mod_temporadas_ui("temporadas", df_summary)),
-            
-  #PAINEL 5 cinco ------------------------------------------------------------------------------------------
+  nav_panel("Perfil do elenco",        mod_elenco_ui("elenco", df_castaways)),
   
-  nav_panel("Perfil do elenco", mod_elenco_ui("elenco", df_castaways)),
-  
-  #PAINEL 6 seis ------------------------------------------------------------------------------------------
-  
-  nav_panel(title = "Seis",
-          layout_columns(
-            card(card_header(
-              tags$div(
-                "TITULO CARD 1",
-                style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-              )),
-              
-              card_body(p("lorem ipsum dolor sit amet")),
-              
-              full_screen = TRUE),
-            layout_columns(
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 2",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE),
-              
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 3",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE)
-            )),
-          layout_columns(
-            card(card_header(
-              tags$div(
-                "TITULO CARD 4",
-                style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-              )),
-              
-              card_body(p("lorem ipsum dolor sit amet")),
-              
-              full_screen = TRUE),
-            card(card_header(
-              tags$div(
-                "TITULO CARD 5",
-                style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-              )),
-              
-              card_body(p("lorem ipsum dolor sit amet")),
-              
-              full_screen = TRUE))
-          
-          
-          
-          
-          
-          
-          
-          
-          
-          
-          
-          
-          
-          
-),
-  
-  #PAINEL 7 sete ------------------------------------------------------------------------------------------
-  
-  nav_panel(title = "Desafios",
-            layout_columns(
-              col_widths = c(3,3,6),
-              card(
-                card_body(
-                  selectInput(
-                    inputId = "Desa",
-                    choices = unique(challenges$season_name),
-                    selected = "Survivor: Borneo",
-                    label = "Temporada"
-                  ),
-                  radioButtons(
-                    inputId = "EixoTempo",
-                    label = "Eixo temporal",
-                    choices = c("Episódio" = "episode", "Dia da temporada" = "day"),
-                    selected = "episode"
-                  ),
-                  selectInput(
-                    inputId = "DesafioP",
-                    label = "Desafio",
-                    choices = c("Todos" = "Todos", sort(unique(na.omit(challenges$challenge_type)))),
-                    selected = "Todos"
-                  ),
-                  checkboxInput(
-                    inputId = "Outronao",
-                    label = "Desligar Valor 'Outro'",
-                    value = FALSE
-                  ))),
-              card(
-                card_header(tags$div(
-                  "Resumo do Ganhador",
-                  style = "width: 100%; text-align: center; font-size: 1.6rem; font-weight: bold; color: white;"
-                )),
-                card_body(
-                  p(style = "color: #EAE6DF; font-weight: bold;","Temporada - ", textOutput("nome_Temp", inline = TRUE)),
-                  p(style = "color: #EAE6DF; font-weight: bold;","Ganhador - ", textOutput("nome_Venc", inline = TRUE)),
-                  p(style = "color: #EAE6DF; font-weight: bold;","Idade - ", textOutput("Idade", inline = TRUE)),
-                  p(style = "color: #EAE6DF; font-weight: bold;","País do Ganhador - ", textOutput("nome_PVenc", inline = TRUE)),
-                  p(style = "color: #EAE6DF; font-weight: bold;","Personalidade do Ganhador - ", textOutput("Venc_pers", inline = TRUE)),
-                  p(style = "color: #EAE6DF; font-weight: bold;","Tribo Original - ", textOutput("Tribs_v", inline = TRUE))
-                )),
-              
-              card(card_body(plotOutput("Grafico_desafio",)),full_screen = TRUE)),
-            layout_columns(
-              card(card_body(plotlyOutput("Grafico_Tempo")),full_screen = TRUE),
-              card(card_body(plotOutput("Grafico_ranking")),full_screen = TRUE))
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-  ),
-  
-  #PAINEL 8 oito ------------------------------------------------------------------------------------------
-  
-  nav_panel(title = "Oito",
-            layout_columns(
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 1",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE),
+  # Audiência por episódio ---------------------------------------------
+  nav_panel("Audiência por temporada",
+            div(
+              class = "p-3 mt-caixas",
+              mt_css,
               layout_columns(
-                card(card_header(
-                  tags$div(
-                    "TITULO CARD 2",
-                    style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                  )),
-                  
-                  card_body(p("lorem ipsum dolor sit amet")),
-                  
-                  full_screen = TRUE),
+                col_widths = c(4, 8),
                 
-                card(card_header(
-                  tags$div(
-                    "TITULO CARD 3",
-                    style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                  )),
-                  
-                  card_body(p("lorem ipsum dolor sit amet")),
-                  
-                  full_screen = TRUE)
-              )),
-            layout_columns(
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 4",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
+                # coluna esquerda: filtros
+                card(
+                  mt_titulo("Filtros"),
+                  card_body(
+                    selectInput("filtro_pais", "País de gravação:",
+                                choices = c("Todos", paises)),
+                    selectInput("filtro_formato", "Formato das tribos:",
+                                choices = c("Todos", formatos)),
+                    textOutput("n_disponiveis"),
+                    hr(),
+                    
+                    selectizeInput("temps_aud", "Temporadas:", choices = temporadas,
+                                   selected = c(1, 20, 40), multiple = TRUE),
+                    div(style = "display:flex; flex-wrap:wrap; gap:6px; margin-bottom:15px;",
+                        actionButton("btn_todas",  "Todas",           class = "btn-sm btn-primary"),
+                        actionButton("btn_limpar", "Limpar",          class = "btn-sm btn-primary"),
+                        actionButton("btn_ult5",   "Últimas 5",       class = "btn-sm btn-primary"),
+                        actionButton("btn_top5",   "Top 5 audiência", class = "btn-sm btn-primary")
+                    ),
+                    hr(),
+                    
+                    checkboxGroupInput("tipos_ep", "Tipo de episódio:",
+                                       choices = c("Estreia", "Normal", "Final"),
+                                       selected = c("Estreia", "Normal", "Final"))
+                  )
+                ),
                 
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE),
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 5",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE))
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
+                # coluna direita: caixas de média, gráfico e detalhes
+                layout_columns(
+                  col_widths = 12,
+                  uiOutput("medias_aud"),
+                  card(
+                    mt_titulo("Audiência por episódio"),
+                    card_body(
+                      plotOutput("plot_audiencia", click = "click_ep"),
+                      helpText("Clique em um ponto para ver os detalhes do episódio.")
+                    ),
+                    full_screen = TRUE
+                  ),
+                  uiOutput("info_episodio")
+                )
+              )
+            )
   ),
   
-  #PAINEL 9 nove ------------------------------------------------------------------------------------------
-  
-  nav_panel(title = "Nove",
-            layout_columns(
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 1",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE),
+  # Estreia x final x reunião -------------------------------------------
+  nav_panel("Estreia, final e reunião",
+            div(
+              class = "p-3 mt-caixas",
+              mt_css,
               layout_columns(
-                card(card_header(
-                  tags$div(
-                    "TITULO CARD 2",
-                    style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                  )),
-                  
-                  card_body(p("lorem ipsum dolor sit amet")),
-                  
-                  full_screen = TRUE),
+                col_widths = c(4, 8),
                 
-                card(card_header(
-                  tags$div(
-                    "TITULO CARD 3",
-                    style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                  )),
-                  
-                  card_body(p("lorem ipsum dolor sit amet")),
-                  
-                  full_screen = TRUE)
-              )),
-            layout_columns(
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 4",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
+                # coluna esquerda: controles
+                card(
+                  mt_titulo("Controles"),
+                  card_body(
+                    radioButtons("var_y", "Comparar a audiência da estreia com:",
+                                 choices = c("Final" = "viewers_finale",
+                                             "Reunião" = "viewers_reunion",
+                                             "Média da temporada" = "viewers_mean")),
+                    checkboxInput("mostrar_reta", "Mostrar reta de regressão", TRUE),
+                    radioButtons("metodo_cor", "Método de correlação:",
+                                 choices = c("Pearson" = "pearson", "Spearman" = "spearman")),
+                    sliderInput("temp_min", "Usar temporadas a partir da:",
+                                min = min(temporadas), max = max(temporadas) - 5,
+                                value = min(temporadas), step = 1)
+                  )
+                ),
                 
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE),
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 5",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE))
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-  ),
-  
-  #PAINEL 10 dez ------------------------------------------------------------------------------------------
-  
-  nav_panel(title = "Dez",
-            layout_columns(
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 1",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE),
-              layout_columns(
-                card(card_header(
-                  tags$div(
-                    "TITULO CARD 2",
-                    style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                  )),
-                  
-                  card_body(p("lorem ipsum dolor sit amet")),
-                  
-                  full_screen = TRUE),
-                
-                card(card_header(
-                  tags$div(
-                    "TITULO CARD 3",
-                    style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                  )),
-                  
-                  card_body(p("lorem ipsum dolor sit amet")),
-                  
-                  full_screen = TRUE)
-              )),
-            layout_columns(
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 4",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE),
-              card(card_header(
-                tags$div(
-                  "TITULO CARD 5",
-                  style = "width: 100%; text-align: center; font-size: 1.4rem; font-weight: bold;"
-                )),
-                
-                card_body(p("lorem ipsum dolor sit amet")),
-                
-                full_screen = TRUE))
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-            
-  ),
-  
-  
-  
-  
-  
-  
-  
-  nav_spacer(),
-  
-  #DA PRA COLOCAR LINKS AQUI, É DA ABA QUE FICA LA NO CANTO SUPERIOR DIREITO
-  
-  nav_menu(
-    title = "Links",
-    align = "right",
-    nav_item(tags$a("Posit", href = "https://posit.co")),
-    nav_item(tags$a("Shiny", href = "https://shiny.posit.co"))
+                # coluna direita: caixas de valor, gráfico e detalhes
+                layout_columns(
+                  col_widths = 12,
+                  uiOutput("cor_estreia"),
+                  card(
+                    mt_titulo("Estreia x outras audiências"),
+                    card_body(
+                      plotOutput("plot_estreia", click = "click_temp"),
+                      helpText("Clique em um ponto para ver os detalhes da temporada.")
+                    ),
+                    full_screen = TRUE
+                  ),
+                  uiOutput("info_temporada")
+                )
+              )
+            )
   )
 )
 
+# ---------------------------------------------------------------
+# Server
+# ---------------------------------------------------------------
 server <- function(input, output, session) {
   
-  #PAINEL 2 E 3 DOIS E TRES INICIO************************************************************************************************
-  # audiência por temporada 
+  # Módulos dos colegas
+  overviewServer("visao")
+  resumoServer("resumo")
+  desafiosServer("desafios")
+  mod_temporadas_server("temporadas", df_summary)
+  mod_elenco_server("elenco", df_castaways)
+  
+  # ===== Aba: audiência por temporada =====
+  # Temporadas que respeitam os filtros de país e formato
+  temporadas_filtro <- reactive({
+    s <- summary_df
+    if (input$filtro_pais != "Todos")    s <- s %>% filter(country == input$filtro_pais)
+    if (input$filtro_formato != "Todos") s <- s %>% filter(tribe_setup == input$filtro_formato)
+    sort(intersect(s$season, temporadas))
+  })
+  
+  output$n_disponiveis <- renderText({
+    n <- length(temporadas_filtro())
+    paste0(n, ifelse(n == 1, " temporada disponível", " temporadas disponíveis"))
+  })
+  
+  # Ao mudar país/formato, o seletor passa a mostrar só as temporadas compatíveis
+  observeEvent(list(input$filtro_pais, input$filtro_formato), {
+    t <- temporadas_filtro()
+    filtrando <- input$filtro_pais != "Todos" || input$filtro_formato != "Todos"
+    sel <- if (filtrando) t else intersect(isolate(input$temps_aud), t)
+    updateSelectizeInput(session, "temps_aud", choices = t, selected = sel)
+  }, ignoreInit = TRUE)
+  
+  # Botões de atalho
+  observeEvent(input$btn_todas, {
+    updateSelectizeInput(session, "temps_aud", selected = temporadas_filtro())
+  })
+  
+  observeEvent(input$btn_limpar, {
+    updateSelectizeInput(session, "temps_aud", selected = character(0))
+  })
+  
+  observeEvent(input$btn_ult5, {
+    updateSelectizeInput(session, "temps_aud", selected = tail(temporadas_filtro(), 5))
+  })
+  
+  observeEvent(input$btn_top5, {
+    top5 <- viewers %>%
+      filter(season %in% temporadas_filtro()) %>%
+      group_by(season) %>%
+      summarise(media = mean(viewers, na.rm = TRUE), .groups = "drop") %>%
+      slice_max(media, n = 5) %>%
+      pull(season)
+    updateSelectizeInput(session, "temps_aud", selected = top5)
+  })
+  
+  # Dados usados no gráfico, nas médias e no clique
   dados_aud <- reactive({
-    req(input$temps_aud)
+    req(input$temps_aud, input$tipos_ep)
     viewers %>%
-      filter(season %in% input$temps_aud) %>%
+      filter(season %in% input$temps_aud, tipo_ep %in% input$tipos_ep) %>%
       mutate(temporada = factor(season))
   })
   
-  # Visor com as médias das temporadas selecionadas
+  # Caixas de valor com as médias das temporadas selecionadas
   output$medias_aud <- renderUI({
     d <- dados_aud()
-    media_viewers <- mean(d$viewers, na.rm = TRUE)
-    media_nota    <- mean(d$rating_18_49, na.rm = TRUE)
-    
-    caixa <- function(valor, legenda) {
-      div(
-        style = "flex:1; text-align:center; padding:12px; background:#f5f5f5;
-                 border-radius:8px;",
-        div(style = "font-size:40px; font-weight:bold; line-height:1;", valor),
-        div(style = "font-size:14px; color:#666; margin-top:6px;", legenda)
-      )
-    }
-    
     n_temp <- n_distinct(d$season)
-    div(
-      style = "margin-bottom:15px;",
-      div(
-        style = "display:flex; gap:12px;",
-        caixa(format(round(media_viewers, 2), nsmall = 2),
-              "Média de audiência (milhões)"),
-        caixa(format(round(media_nota, 2), nsmall = 2),
-              "Média da nota (rating 18-49)")
-      ),
-      div(style = "font-size:12px; color:#888; margin-top:4px; text-align:center;",
-          paste0("Baseado em ", n_temp, ifelse(n_temp == 1, " temporada", " temporadas"),
-                 " (", nrow(d), " episódios)"))
+    
+    layout_columns(
+      fill = FALSE,
+      value_box("Audiência média", mt_num(mean(d$viewers, na.rm = TRUE)),
+                p("milhões de espectadores"), theme = "primary"),
+      value_box("Nota média", mt_num(mean(d$rating_18_49, na.rm = TRUE)),
+                p("rating 18-49"), theme = "secondary"),
+      value_box("Base das médias", paste(n_temp, ifelse(n_temp == 1, "temporada", "temporadas")),
+                p(paste(nrow(d), "episódios")), theme = "dark")
     )
   })
   
   output$plot_audiencia <- renderPlot({
-    ggplot(dados_aud(), aes(episode, viewers, color = temporada, group = temporada)) +
+    d <- dados_aud()
+    # gradiente com as cores da paleta, uma cor por temporada
+    cores <- colorRampPalette(mt_gradiente)(n_distinct(d$season))
+    
+    ggplot(d, aes(episode, viewers, color = temporada, group = temporada)) +
       geom_line() + geom_point(size = 3) +
+      scale_color_manual(values = cores) +
       labs(x = "Episódio", y = "Audiência (milhões)", color = "Temporada") +
-      theme_minimal(base_size = 14)
-  })
+      mt_tema_grafico
+  }, bg = "transparent")
   
   # Detalhes do episódio clicado
   output$info_episodio <- renderUI({
@@ -1199,47 +1373,66 @@ server <- function(input, output, session) {
                      threshold = 15, maxpoints = 1)
     req(nrow(ep) == 1)
     
-    wellPanel(
-      fluidRow(
-        column(5,
-               if (tem_img) {
-                 tags$img(src = arquivo_img, style = "max-width:100%; border-radius:6px;")
-               } else {
-                 div(style = "padding:30px; text-align:center; background:#eee; border-radius:6px;",
-                     em("Imagem não encontrada:"), br(), code(paste0("www/", arquivo_img)))
-               }
-        ),
-        column(7,
-               h4(ep$title),
-               p(strong("Temporada: "), ep$season, " (", ep$season_name, ")"),
-               p(strong("Episódio na temporada: "), ep$episode,
-                 " | ", strong("Episódio geral: "), ep$episode_number_overall),
-               p(strong("Data de exibição: "), format(ep$episode_date, "%d/%m/%Y")),
-               p(strong("Audiência: "), ep$viewers, " milhões"),
-               p(strong("Rating (18-49): "), ep$rating_18_49),
-               p(strong("Share (18-49): "), ep$share_18_49)
+    card(
+      mt_titulo(ep$title),
+      card_body(
+        layout_columns(
+          col_widths = c(6, 6),
+          div(
+            mt_linha("Temporada", paste0(ep$season, " (", ep$season_name, ")")),
+            mt_linha("Episódio na temporada", ep$episode),
+            mt_linha("Episódio geral", ep$episode_number_overall),
+            mt_linha("Data de exibição", format(ep$episode_date, "%d/%m/%Y"))
+          ),
+          div(
+            mt_linha("Audiência", mt_milhoes(ep$viewers)),
+            mt_linha("Rating (18-49)", ep$rating_18_49),
+            mt_linha("Share (18-49)", ep$share_18_49)
+          )
         )
       )
     )
   })
   
-  # estreia, final e reunião
+  # ===== Aba: estreia, final e reunião =====
   dados_estreia <- reactive({
-    df_summary %>%
+    summary_df %>%
       filter(season >= input$temp_min) %>%
       drop_na(viewers_premier, all_of(input$var_y))
   })
   
+  # Caixas de valor: correlação e nº de temporadas usadas
+  output$cor_estreia <- renderUI({
+    d <- dados_estreia()
+    req(nrow(d) >= 3)
+    r <- cor(d$viewers_premier, d[[input$var_y]], method = input$metodo_cor)
+    
+    layout_columns(
+      fill = FALSE,
+      value_box(paste("Correlação de", tools::toTitleCase(input$metodo_cor)),
+                mt_num(r), p("entre a estreia e a variável escolhida"),
+                theme = "primary"),
+      value_box("Temporadas usadas", nrow(d), p("depois do filtro de temporada"),
+                theme = "secondary")
+    )
+  })
+  
   output$plot_estreia <- renderPlot({
+    rotulos <- c(viewers_finale  = "Audiência do final (milhões)",
+                 viewers_reunion = "Audiência da reunião (milhões)",
+                 viewers_mean    = "Audiência média da temporada (milhões)")
+    
     p <- ggplot(dados_estreia(), aes(viewers_premier, .data[[input$var_y]], color = season)) +
       geom_point(size = 3) +
-      geom_text(aes(label = season), vjust = -0.8, size = 3, show.legend = FALSE) +
-      scale_color_viridis_c() +
-      labs(x = "Audiência da estreia (milhões)", y = input$var_y, color = "Temporada") +
-      theme_minimal(base_size = 14)
-    if (input$mostrar_reta) p <- p + geom_smooth(method = "lm", se = TRUE, color = "black")
+      geom_text(aes(label = season), vjust = -0.8, size = 3, colour = pal$pepper,
+                show.legend = FALSE) +
+      scale_color_gradientn(colours = mt_gradiente) +
+      labs(x = "Audiência da estreia (milhões)", y = rotulos[[input$var_y]],
+           color = "Temporada") +
+      mt_tema_grafico
+    if (input$mostrar_reta) p <- p + geom_smooth(method = "lm", se = TRUE, color = pal$pepper)
     p
-  })
+  }, bg = "transparent")
   
   # Detalhes da temporada clicada
   output$info_temporada <- renderUI({
@@ -1249,262 +1442,25 @@ server <- function(input, output, session) {
                     threshold = 15, maxpoints = 1)
     req(nrow(t) == 1)
     
-    wellPanel(
-      h4(paste0("Temporada ", t$season, ": ", t$season_name)),
-      p(strong("Local: "), t$location, " (", t$country, ")"),
-      p(strong("Formato das tribos: "), t$tribe_setup),
-      p(strong("Vencedor(a): "), t$full_name),
-      p(strong("Audiência da estreia: "), t$viewers_premier, " milhões"),
-      p(strong("Audiência do final: "), t$viewers_finale, " milhões"),
-      p(strong("Audiência da reunião: "), t$viewers_reunion, " milhões")
+    card(
+      mt_titulo(paste0("Temporada ", t$season, ": ", t$season_name)),
+      card_body(
+        layout_columns(
+          col_widths = c(6, 6),
+          div(
+            mt_linha("Local", paste0(t$location, " (", t$country, ")")),
+            mt_linha("Formato das tribos", t$tribe_setup),
+            mt_linha("Vencedor(a)", t$full_name)
+          ),
+          div(
+            mt_linha("Audiência da estreia", mt_milhoes(t$viewers_premier)),
+            mt_linha("Audiência do final", mt_milhoes(t$viewers_finale)),
+            mt_linha("Audiência da reunião", mt_milhoes(t$viewers_reunion))
+          )
+        )
+      )
     )
   })
-  
-  # Número da correlação em destaque
-  output$cor_estreia <- renderUI({
-    d <- dados_estreia()
-    req(nrow(d) >= 3)
-    r <- cor(d$viewers_premier, d[[input$var_y]], method = input$metodo_cor)
-    
-    div(
-      style = "text-align:center; padding:15px; margin-top:10px;
-               background:#f5f5f5; border-radius:8px;",
-      div(style = "font-size:56px; font-weight:bold; line-height:1;",
-          format(round(r, 2), nsmall = 2)),
-      div(style = "font-size:14px; color:#666; margin-top:6px;",
-          paste("Correlação de", tools::toTitleCase(input$metodo_cor)))
-    )
-  })
-  #PAINEL 2 E 3 DOIS E TRES FIM************************************************************************************************
-  
-  #PAINEL 4 E 5 QUATRO E CINCO***********************************************************************************************
-  
-  mod_temporadas_server("temporadas", df_summary)
-  mod_elenco_server("elenco", df_castaways)
-  
-  #PAINEL SETE 7 INICIO***********************************************************************************************
-  
-  #grafico desafio------------------------------------------------------------------------------------------------------------
-  
-  output$Grafico_desafio <- renderPlot({
-    req(input$Desa)
-    filtrodesafio <- challenges %>%
-      filter(season_name == input$Desa) %>%
-      distinct(season, episode, day, winning_tribe, .keep_all = TRUE)
-    
-    if (input$DesafioP != "Todos") {
-      filtrodesafio <- filtrodesafio %>% filter(challenge_type == input$DesafioP)
-    }
-    if (input$Outronao != FALSE) {
-      filtrodesafio <- filtrodesafio %>% filter_out(winning_tribe == 'Outro')
-    }
-    
-    ggplot(filtrodesafio) +
-      aes(x = winning_tribe) +
-      labs(title = paste0("Vitórias por Tribo - ", input$Desa), x = "Tribos", y = "Vitórias",) +
-      geom_bar(fill = "#1C58C2") +
-      geom_text(stat = "count", aes(label = after_stat(count)), vjust = -0.1, color = "White", fontface = "bold", size.unit = "cm", size = 0.5) +
-      theme_minimal() +
-      theme(
-        axis.text.y = element_text(face = "bold", size = 12L, color = "#ffffff"),
-        axis.text.x = element_text(face = "bold", size = 12L, color = "#ffffff"),
-        axis.title.x = element_text(face = "bold", size = 12L, color = "LightBlue"),
-        axis.title.y = element_text(face = "bold", size = 12L, color = "LightBlue"),
-        panel.grid.major.x = element_blank(),
-        panel.grid.minor = element_blank(),
-        panel.background = element_rect(fill = "transparent", colour = NA),
-        plot.background = element_rect(fill = "transparent", colour = NA),
-        legend.background = element_rect(fill = "transparent", colour = NA),
-        legend.box.background = element_rect(fill = "transparent", colour = NA),
-        title = element_text(color = "White", face = "bold")
-        
-      ) +
-      facet_wrap(vars(season_name), scales = "free")
-  }, bg = "transparent")
-  
-  #grafico tempo -------------------------------------------------------------------------------------------------------------
-  
-  output$Grafico_Tempo <- renderPlotly({
-    req(input$Desa, input$EixoTempo, input$DesafioP)
-    
-    base_tempo <- challenges %>%
-      filter(season_name == input$Desa)
-    
-    if (input$DesafioP != "Todos") {
-      base_tempo <- base_tempo %>% filter(challenge_type == input$DesafioP)
-    }
-    if (input$Outronao != FALSE) {
-      base_tempo <- base_tempo %>% filter_out(winning_tribe == "Outro")
-    }
-    
-    rotulo_tempo <- if (input$EixoTempo == "day") "Dia da temporada" else "Episódio"
-    
-    Vitorias_tempo <- base_tempo %>%
-      distinct(season, episode, day, winning_tribe, .keep_all = TRUE) %>%
-      arrange(.data[[input$EixoTempo]], episode, day) %>%
-      group_by(winning_tribe) %>%
-      mutate(
-        vitorias_acumuladas = row_number(),
-        tooltip_txt = paste0(
-          "<b>", rotulo_tempo, ":</b> ", .data[[input$EixoTempo]], "<br>",
-          "<b>Vitórias acumuladas:</b> ", vitorias_acumuladas, "<br>",
-          "<b>Tribo:</b> ", winning_tribe
-        )
-      ) %>%
-      ungroup()
-    
-    p <- ggplot(
-      Vitorias_tempo,
-      aes(
-        x = .data[[input$EixoTempo]],
-        y = vitorias_acumuladas,
-        color = winning_tribe,
-        group = winning_tribe
-      )
-    ) +
-      geom_step(linewidth = 1) +
-      geom_point(aes(text = tooltip_txt), size = 2.5) +
-      labs(
-        x = rotulo_tempo,
-        y = "Vitórias acumuladas",
-        color = "Tribo",
-        title = paste0("Evolução das vitórias - ", input$DesafioP)
-      ) +
-      theme_minimal() +
-      theme(
-        panel.background = element_rect(fill = "transparent", colour = NA),
-        plot.background = element_rect(fill = "transparent", colour = NA),
-        legend.background = element_rect(fill = "transparent", colour = NA),
-        legend.box.background = element_rect(fill = "transparent", colour = NA),
-        text = element_text(colour = "#ffffff", face = "bold"),
-        axis.text.y = element_text(face = "bold", size = 12L, color = "#ffffff"),
-        axis.text.x = element_text(face = "bold", size = 12L, color = "#ffffff"),
-        panel.grid = element_line(
-          color = scales::alpha("#FFFFFF", 0.10),
-          linewidth = 0.3
-        )
-      )
-    
-    ggplotly(p, tooltip = "text") %>%
-      layout(
-        hoverlabel = list(
-          bgcolor = "#2B1719",
-          bordercolor = "#9BB61B",
-          align = "left",
-          font = list(color = "#EAE6DF", size = 13)
-        )
-      )
-  })
-  
-  #grafico ranking ---------------------------------------------------------------------------------------------------------
-  output$Grafico_ranking <- renderPlot({
-    req(input$Desa, input$DesafioP)
-    
-    dados_filtrados <- challenges %>%
-      filter(season_name == input$Desa)
-    
-    if (input$DesafioP != "Todos") {
-      dados_filtrados <- dados_filtrados %>%
-        filter(challenge_type == input$DesafioP)
-    }
-    
-    if (isTRUE(input$Outronao)) {
-      dados_filtrados <- dados_filtrados %>%
-        filter(winners != "Outro")
-    }
-    
-    ranking_jogadores <- dados_filtrados %>%
-      distinct(season, episode, day, challenge_type, winners, .keep_all = TRUE) %>%
-      count(winners, challenge_type, name = "n_vitorias") %>%
-      group_by(winners) %>%
-      mutate(total = sum(n_vitorias)) %>%
-      ungroup()
-    
-    top_jogadores <- ranking_jogadores %>%
-      distinct(winners, total) %>%
-      arrange(desc(total), winners) %>%
-      slice_head(n = 15) %>%
-      pull(winners)
-    
-    ranking_jogadores <- ranking_jogadores %>%
-      filter(winners %in% top_jogadores)
-    
-    req(nrow(ranking_jogadores) > 0)
-    
-    totais <- ranking_jogadores %>%
-      distinct(winners, total)
-    
-    ggplot(
-      ranking_jogadores,
-      aes(x = reorder(winners, total), y = n_vitorias, fill = challenge_type)
-    ) +
-      geom_col(position = "stack", width = 0.7, color = "black") +
-      geom_text(
-        data = totais,
-        aes(x = winners, y = total, label = total),
-        hjust = -0.3,
-        fontface = "bold",
-        inherit.aes = FALSE,
-        color = "white"
-      ) +
-      coord_flip() +
-      scale_fill_manual(
-        values = c("reward" = "#3aacc9", "immunity" = "#3ac99e"),
-        labels = c("reward" = "Recompensa", "immunity" = "Imunidade"),
-        name = "Tipo"
-      ) +
-      scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
-      labs(
-        title = paste("Ranking de vitórias por jogador —", input$Desa),
-        x = NULL,
-        y = "Vitórias"
-      ) +
-      theme_minimal() +
-      theme(
-        panel.background = element_rect(fill = "transparent", colour = NA),
-        plot.background = element_rect(fill = "transparent", colour = NA),
-        legend.background = element_rect(fill = "transparent", colour = NA),
-        legend.box.background = element_rect(fill = "transparent", colour = NA),
-        text = element_text(colour = "#ffffff", face = "bold"),
-        axis.text.y = element_text(face = "bold", size = 12L, color = "#ffffff"),
-        axis.text.x = element_text(face = "bold", size = 12L, color = "#ffffff"),
-        panel.grid = element_line(
-          color = scales::alpha("#FFFFFF", 0.10),
-          linewidth = 0.3
-        )
-      )
-  }, bg = "transparent")
-  
-  #atribuiçoes extras -------------------------------------------------------------------------------- nome da temporada
-  output$nome_Temp <- renderText({
-    req(input$Desa)
-    input$Desa })
-  #--------------------------------------------------------------------------------------------------- nome do vencedor
-  output$nome_Venc <- renderText({
-    req(input$Desa)
-    summary$full_name[summary$season_name == input$Desa] })
-  #--------------------------------------------------------------------------------------------------- nome do pais do vencedor
-  output$nome_PVenc <- renderText({
-    req(input$Desa)
-    summary$country[summary$season_name == input$Desa] }) 
-  
-  #--------------------------------------------------------------------------------------------------- personalidade do vencedor
-  output$Venc_pers <- renderText({
-    req(input$Desa)
-    NomesVencs <- summary$full_name[summary$season_name == input$Desa]
-    castaways$personality_type[castaways$season_name == input$Desa & castaways$full_name == NomesVencs] })
-  #--------------------------------------------------------------------------------------------------- Idade
-  output$Idade <- renderText({
-    req(input$Desa)
-    NomesVencs <- summary$full_name[summary$season_name == input$Desa]
-    castaways$age[castaways$season_name == input$Desa & castaways$full_name == NomesVencs] })
-  #--------------------------------------------------------------------------------------------------- Tribo do vencedor
-  output$Tribs_v <- renderText({
-    req(input$Desa)
-    NomesVencs <- summary$full_name[summary$season_name == input$Desa]
-    castaways$original_tribe[castaways$season_name == input$Desa & castaways$full_name == NomesVencs] })
-  #PAINEL SETE 7 FIM ***********************************************************************************************
-  
 }
 
 shinyApp(ui, server)
