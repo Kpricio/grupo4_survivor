@@ -14,9 +14,7 @@ author:
     affiliation: "Departamento de Estatística, UFPR"
 date: today
 date-format: "DD/MM/YYYY"
-lang: pt-BR
-bibliography: referencias.bib
-csl: https://raw.githubusercontent.com/citation-style-language/styles/master/associacao-brasileira-de-normas-tecnicas.csl
+lang: pt
 format:
   html:
     toc: true
@@ -26,45 +24,30 @@ format:
     theme: cosmo
     code-fold: true
     code-summary: "Ver código"
-    code-overflow: wrap
     fig-cap-location: bottom
     tbl-cap-location: top
     embed-resources: true
+  pdf:
     include-in-header:
       text: |
-        <style>
-        pre.sourceCode, code.sourceCode, pre, code {
-          white-space: pre-wrap !important;
-          overflow-wrap: anywhere !important;
-          word-break: break-all !important;
-        }
-        </style>
-  pdf:
+        \usepackage{float}
+        \usepackage{placeins}
     toc: true
     toc-title: "Sumário"
     number-sections: true
-    documentclass: report
-    geometry:
-      - top=3cm
-      - bottom=2cm
-      - left=3cm
-      - right=2cm
-    fontsize: 12pt
-    linestretch: 1.5
     fig-cap-location: bottom
     tbl-cap-location: top
-    include-in-header:
-      text: |
-        \usepackage{indentfirst}
-        \setlength{\parindent}{1.25cm}
-        \renewcommand{\chaptername}{Capítulo}
+    fig-pos: H
+    tbl-pos: H
+bibliography: referencias.bib
+csl: https://raw.githubusercontent.com/citation-style-language/styles/master/associacao-brasileira-de-normas-tecnicas.csl 
 execute:
   echo: true
   warning: false
   message: false
   cache: false
-editor:
-  markdown:
+editor: 
+  markdown: 
     wrap: 72
 ---
 
@@ -84,8 +67,8 @@ library(DT)
 # Configurações globais de gráficos
 theme_set(theme_minimal(base_size = 12))
 
-# Semente para reprodutibilidade
-set.seed(42)
+# Para realização do trabalho será usado como base a variável 'season = 1' ou
+# season_name = 'Survivor: Borneo'
 ```
 
 # Introdução
@@ -147,28 +130,28 @@ challenges  <- readr::read_csv(paste0(base_url, "challenges.csv"))
 castaways   <- readr::read_csv(paste0(base_url, "castaways.csv"))
 viewers     <- readr::read_csv(paste0(base_url, "viewers.csv"))
 jury_votes  <- readr::read_csv(paste0(base_url, "jury_votes.csv"))
-
 ```
 
 ```{r}
 #| label: Dados_data_sets
 #| include: false
 
-n_obs <- sum(nrow(castaways),nrow(challenges),nrow(jury_votes),nrow(summary),nrow(viewers))
-n_var <- sum(ncol(castaways),ncol(challenges),ncol(jury_votes),ncol(summary),ncol(viewers))
+n_obs <- sum(nrow(castaways), nrow(challenges), nrow(jury_votes), nrow(summary), nrow(viewers))
+n_var <- sum(ncol(castaways), ncol(challenges), ncol(jury_votes), ncol(summary), ncol(viewers))
 
 n_sea <- length(unique(castaways$season_name))
 ```
 
 Os conjuntos de dados são compostos em sua totalidade por `r n_obs`
 observações e `r n_var` variáveis. A variável de interesse principal,
-por se tratar de tabelas diferentes, *Season_name*, teria `r n_sea`
-valores diferentes, estando presente em todas as tabelas
+por se tratar de tabelas diferentes, *season_name*, teria `r n_sea`
+valores diferentes, estando presente em todas as tabelas.
 
 ## Pré-processamento
 
-Para limpeza e organização, os data_sets foram reorganizados e
-comparados, apenas alterando os valores NA's do data_set *challenges.*
+Para limpeza e organização, os *datasets* foram reorganizados e
+comparados, apenas alterando os valores `NA` do *dataset* *challenges*.
+apenas realizando filtros dentro de gráficos especificos.
 
 ```{r}
 #| label: preprocessamento
@@ -180,8 +163,6 @@ tabelas <- list(
   viewers = viewers,
   jury_votes = jury_votes
 )
-
-library(tidyverse)
 
 # Pega os nomes das colunas de cada base
 cols_summary    <- names(summary)
@@ -209,5 +190,247 @@ comparar <- tibble(
 )
 challenges[is.na(challenges)] <- "Outro"
 
+viewers <- viewers %>%
+  group_by(season) %>%
+  mutate(tipo_ep = case_when(
+    episode == min(episode, na.rm = TRUE) ~ "Estreia",
+    episode == max(episode, na.rm = TRUE) ~ "Final",
+    TRUE                                  ~ "Normal"
+  )) %>%
+  ungroup()
 
+mt_audiencia <- viewers %>%
+  group_by(season) %>%
+  summarise(
+    episodios = n(),
+    sem_audiencia = sum(is.na(viewers)),
+    media = mean(viewers, na.rm = TRUE)
+  )
+
+mt_temporadas <- summary %>%
+  mutate(ano = as.integer(format(premiered, "%Y"))) %>%
+  left_join(mt_audiencia, by = "season") %>%
+  arrange(season)
+```
+
+## Técnicas Estatísticas
+
+As análises realizadas neste trabalho incluem:
+
+1.  **Estatística descritiva**: médias (audiência média, nota rating
+    18-49, idade média, intervalo médio até a estreia, duração média da
+    gravação), contagens/frequências absolutas (número de temporadas por
+    país, número de participantes por estado) e moda/categoria mais
+    frequente (estado mais frequente, personalidade mais comum).
+
+2.  **Análise exploratória de séries/sequências e dados longitudinais**:
+    evolução da audiência ao longo dos episódios por temporada e
+    comparações entre marcos da temporada (estreia, final, reunião,
+    média da temporada).
+
+3.  **Análise de correlação bivariada**: correlação de Pearson e
+    correlação de Spearman.
+
+4.  **Regressão linear simples**: ajuste de reta de regressão linear
+    (com faixa de incerteza/intervalo de confiança sombreado) entre
+    variáveis numéricas de audiência.
+
+5.  **Análise de distribuição univariada e comparativa entre grupos**:
+    gráficos de violino (estimativa de densidade kernel), boxplots
+    (mediana, quartis, amplitude/extremos) e dispersão de pontos
+    (jitter/pontos individuais) da idade por categoria de resultado do
+    participante.
+
+6.  **Análise espacial**: agregação de contagens e métricas por país e
+    por estado dos EUA em mapas bidimensionais e tridimensionais.
+
+Todas as análises foram conduzidas no ambiente R [@R2024], com auxílio
+dos pacotes `tidyverse` [@Wickham2019], `ggplot2` [@Wickham2016],
+`plotly` [@Sievert2013] e `DT` [@YihuiXie2015].
+
+# Resultados e Discussão {#sec-resultados}
+
+## Análise Descritiva
+
+A @tbl-estatistica-descritiva apresenta as principais estatísticas
+descritivas das variáveis numéricas dos conjuntos de dados de forma
+geral, contendo análises feitas em todas as abas.
+
+```{r}
+#| label: tbl-estatistica-descritiva
+#| tbl-cap: "Estatísticas descritivas das variáveis numéricas."
+#| tbl-pos: H
+
+media_temporada <- viewers %>%
+  mutate(episode_date = as.Date(episode_date)) %>%
+  group_by(season, season_name) %>%
+  summarise(
+    estreia = min(episode_date, na.rm = TRUE),
+    media_rating = mean(rating_18_49, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(estreia)
+
+castaways_age <- castaways %>%
+  distinct(full_name, .keep_all = TRUE) %>%
+  filter(!is.na(age))
+
+castaways_ganhadores <- castaways %>%
+  filter(result == "Sole Survivor")
+
+tabela_descritiva <- tibble(
+  Variável = c("Audiência por episódio (milhões)",
+"Nota Rating (18–49)", "Idade dos participantes"),
+  Média = round(c(
+    mean(viewers$viewers, na.rm = TRUE),
+    mean(viewers$rating_18_49, na.rm = TRUE),
+    mean(castaways_age$age, na.rm = TRUE)
+  ), 2),
+  Mediana = round(c(
+    median(viewers$viewers, na.rm = TRUE),
+    median(viewers$rating_18_49, na.rm = TRUE),
+    median(castaways_age$age, na.rm = TRUE)
+  ), 2),
+  `Desvio Padrão` = round(c(
+    sd(viewers$viewers, na.rm = TRUE),
+    sd(viewers$rating_18_49, na.rm = TRUE),
+    sd(castaways_age$age, na.rm = TRUE)
+  ), 2)
+)
+
+knitr::kable(tabela_descritiva)
+```
+
+```{r}
+#| echo: false
+knitr::asis_output("\\FloatBarrier")
+```
+
+## Distribuição das Variáveis
+
+A @fig-geral apresenta a distribuição das principais variáveis do
+conjunto de dados referentes ao Painel 1 - *Visão Geral*, que tem como
+objetivo fornecer valores brutos e organizados, considerando todos os 5
+*datasets* e seus respectivos dados.
+
+```{r}
+#| label: fig-geral
+#| fig-cap: "Média das visualizações geral."
+#| fig-pos: H
+#| layout-ncol: 1
+#| fig-width: 5
+#| fig-height: 4
+
+ggplot(mt_temporadas, aes(premiered, media)) +
+  geom_line(colour = "#9BB61B", linewidth = 1) +
+  geom_point(colour = "#9BB61B", size = 2.5) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y") +
+  scale_y_continuous(limits = c(0, NA), expand = expansion(mult = c(0, 0.1))) +
+  labs(x = "Estreia", y = "Milhões de espectadores") +
+  theme(
+    panel.grid.minor = element_line(colour = "Lightgrey"),
+    panel.grid.major = element_line(colour = "Lightgrey"),
+    panel.background = element_blank()
+  )
+```
+
+A @fig-evolucao apresenta a distribuição das principais variáveis do
+conjunto de dados referentes ao Painel 2 - *Audiência por temporada*,
+que tem como objetivo a análise da média de notas por temporadas
+selecionadas.
+
+```{r}
+#| label: fig-evolucao
+#| fig-cap: "Média das notas gerais."
+#| fig-pos: H
+#| layout-ncol: 1
+#| fig-width: 5
+#| fig-height: 4
+
+ggplot(media_temporada, aes(x = estreia, y = media_rating)) +
+  geom_line(color = "#8db600", linewidth = 1) +
+  geom_point(color = "#8db600", size = 2.5) +
+  scale_x_date(date_breaks = "2 years", date_labels = "%Y") +
+  labs(
+    x = "Estreia",
+    y = "Média Rating (18–49)"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.title = element_text(face = "bold"),
+    plot.caption = element_text(hjust = 0.5, size = 10)
+  )
+```
+
+```{r}
+#| label: stats-grupos
+#| include: false
+
+media1_visu <- round(mean(viewers$viewers[viewers$season == 1], na.rm = TRUE), digits = 2)
+
+media2_visu <- round(mean(viewers$viewers[viewers$season == 40], na.rm = TRUE), digits = 2)
+
+media1_nota <- round(mean(viewers$rating_18_49[viewers$season == 1], na.rm = TRUE), digits = 2)
+
+media2_nota <- round(mean(viewers$rating_18_49[viewers$season == 40], na.rm = TRUE), digits = 2)
+```
+
+Analisando os gráficos, é concluído que, possivelmente, ao decorrer dos
+anos, a qualidade do programa diminuiu, o que acarretou na diminuição
+dos espectadores também, tendo em vista sua primeira temporada uma média
+de `r media1_visu` milhões de espectadores e uma nota média de
+`r media1_nota`, já na última temporada analisada, obtém-se uma média de
+`r media2_visu` milhões de espectadores e uma nota média de
+`r media2_nota`.
+
+A @fig-idademedia apresenta a média de idade dos participantes do
+programa, informação analisada em Painel 5 - *Perfil de Elenco*, que tem
+como objetivo a análise dos competidores e participantes e todas as suas
+informações relacionadas.
+
+```{r}
+#| label: fig-idademedia
+#| fig-cap: "Média de idade."
+#| fig-pos: H
+#| layout-ncol: 2
+#| fig-width: 5
+#| fig-height: 4
+
+ggplot(castaways_age, aes(x = age)) +
+  geom_histogram(binwidth = 3, boundary = 0, fill = "steelblue", color = "white") +
+  labs(
+    title = "Distribuição da idade dos participantes",
+    x = "Idade",
+    y = "Frequência"
+  ) +
+  theme_minimal()
+
+ggplot(castaways_ganhadores, aes(x = age)) +
+  geom_histogram(binwidth = 3, boundary = 0, fill = "steelblue", color = "white") +
+  labs(
+    title = "Distribuição da idade dos participantes",
+    x = "Idade",
+    y = "Frequência"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+#| echo: false
+media_idades <- round(mean(castaways_age$age, na.rm = TRUE),digits = 1)
+media_idadesV <- round(mean(castaways_ganhadores$age, na.rm = TRUE),digits =1)
+```
+
+Analisando a distribuição de valores, conclui-se que a média da idade
+dos participantes está mais próxima da faixa dos 20 a 30 anos de idade,
+tendo uma média aproximada de `r media_idades`, já a média de idade dos
+ganhadores se demonstra a tender a valores mais baixos, indicando
+participantes mais novos, tendo assim uma média aproximada de
+`r media_idadesV` para os ganhadores. O que indica que em geral a taxa
+de participação e as taxas de vitória são mais comuns por volta dos 30
+anos de idade.
+
+```{r}
+#| echo: false
+knitr::asis_output("\\FloatBarrier")
 ```
