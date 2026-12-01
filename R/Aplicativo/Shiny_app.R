@@ -1163,6 +1163,7 @@ ui <- page_navbar(
                     style = "color: #ffffff; font-family: 'Georgia', serif; font-size: 1.4rem; font-weight: 1000;"),
   theme = tema_survivor,
   fillable = FALSE,
+  inverse = TRUE,
   
   # Abas do Matheus --------------------------------------------------
   nav_panel("Visão geral",          overviewUI("visao")),
