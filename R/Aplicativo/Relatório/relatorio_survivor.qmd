@@ -829,19 +829,19 @@ principais achados foram:
     taxa de vitória mais alta, demonstrando que a juventude tem maior
     tendência de vitória no programa.
 
--   [**Análise de Grupos por Personalidade]:** conforme a @fig-persona,
-    observa-se que o tipo de personalidade predominante é o ENFP
-    (*"Indivíduos com o tipo de personalidade ENFP (Ativista) são
-    verdadeiros espíritos livres: extrovertidos e com uma mente tão
-    aberta quanto o coração. Eles encaram a vida com entusiasmo e
-    otimismo, destacando-se em qualquer multidão."*). Entretanto, os
-    indivíduos com maior taxa de vitória encontram-se no tipo ESTP
-    (*"Pessoas com o tipo de personalidade ESTP (Empreendedor) são
-    vibrantes, transbordando entusiasmo e espontaneidade. Geralmente
-    competitivas, elas acreditam que essa mentalidade é essencial para
-    alcançar o sucesso na vida."*), o que indica como pessoas com
-    tendências mais competitivas e maior mentalidade voltada para o
-    sucesso conseguem alcançar seus objetivos [@16personalities].
+-   **\[Análise de Grupos por Personlidade\]:** observa-se que o tipo de
+    personalidade predominante é o ENFP (*"Indivíduos com o tipo de
+    personalidade ENFP (Ativista) são verdadeiros espíritos livres:
+    extrovertidos e com uma mente tão aberta quanto o coração. Eles
+    encaram a vida com entusiasmo e otimismo, destacando-se em qualquer
+    multidão."*). Entretanto, os indivíduos com maior taxa de vitória
+    encontram-se no tipo ESTP (*"Pessoas com o tipo de personalidade
+    ESTP (Empreendedor) são vibrantes, transbordando entusiasmo e
+    espontaneidade. Geralmente competitivas, elas acreditam que essa
+    mentalidade é essencial para alcançar o sucesso na vida."*), o que
+    indica como pessoas com tendências mais competitivas e maior
+    mentalidade voltada para o sucesso conseguem alcançar seus objetivos
+    [@16personalities].
 
 -   **\[Análise de Audiência ao decorrer dos anos\]:** conforme visto na
     @fig-spear-per e na @fig-spear-per-pre, observou-se a tendência da
