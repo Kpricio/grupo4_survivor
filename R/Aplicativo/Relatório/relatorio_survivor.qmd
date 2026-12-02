@@ -74,7 +74,7 @@ theme_set(theme_minimal(base_size = 12))
 # Introdução
 
 A análise do programa de TV *Survivor* representa grande visibilidade
-nas áreas de entretenimento e mídia, televisão e comunicação ou análise
+nas áreas de entretenimento e mídia, televisão e comunicação, ou análise
 de audiência. Compreender o funcionamento e o direcionamento desses
 dados proporciona conhecimentos e conceitos sobre a identificação de
 fatores associados à vitória e ao desempenho das equipes, além de
@@ -150,8 +150,9 @@ valores diferentes, estando presente em todas as tabelas.
 ## Pré-processamento
 
 Para limpeza e organização, os *datasets* foram reorganizados e
-comparados, apenas alterando os valores `NA` do *dataset* *challenges*.
-apenas realizando filtros dentro de gráficos especificos.
+comparados, apenas alterando os valores `NA` do *data_set* *challenges*.
+Alem da realização de filtros dentro de gráficos especificos no presente
+trabalho.
 
 ```{r}
 #| label: preprocessamento
@@ -215,7 +216,8 @@ mt_temporadas <- summary %>%
 
 ## Técnicas Estatísticas
 
-As análises realizadas neste trabalho incluem:
+As análises realizadas neste trabalho (incluindo o conteudo presente no
+aplicativo Shiny) incluem:
 
 1.  **Estatística descritiva**: médias (audiência média, nota rating
     18-49, idade média, intervalo médio até a estreia, duração média da
@@ -261,23 +263,11 @@ geral, contendo análises feitas em todas as abas.
 #| tbl-cap: "Estatísticas descritivas das variáveis numéricas."
 #| tbl-pos: H
 
-media_temporada <- viewers %>%
-  mutate(episode_date = as.Date(episode_date)) %>%
-  group_by(season, season_name) %>%
-  summarise(
-    estreia = min(episode_date, na.rm = TRUE),
-    media_rating = mean(rating_18_49, na.rm = TRUE),
-    .groups = "drop"
-  ) %>%
-  arrange(estreia)
-
 castaways_age <- castaways %>%
   distinct(full_name, .keep_all = TRUE) %>%
   filter(!is.na(age))
 
-castaways_ganhadores <- castaways %>%
-  filter(result == "Sole Survivor")
-
+#TABELA DISCRITIVA DE VALORES
 tabela_descritiva <- tibble(
   Variável = c("Audiência por episódio (milhões)",
 "Nota Rating (18–49)", "Idade dos participantes"),
@@ -297,7 +287,6 @@ tabela_descritiva <- tibble(
     sd(castaways_age$age, na.rm = TRUE)
   ), 2)
 )
-
 knitr::kable(tabela_descritiva)
 ```
 
@@ -307,6 +296,36 @@ knitr::asis_output("\\FloatBarrier")
 ```
 
 ## Distribuição das Variáveis
+
+A *Distribuicao-variavel* apresenta o carregamento de dados referentes
+ao presente índice
+
+```{r}
+#| label: Distribuicao-variavel
+
+#Distribuicao_variavel
+
+#TEMPORADA TEMPO  E NOTA
+media_temporada <- viewers %>%
+  mutate(episode_date = as.Date(episode_date)) %>%
+  group_by(season, season_name) %>%
+  summarise(
+    estreia = min(episode_date, na.rm = TRUE),
+    media_rating = mean(rating_18_49, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(estreia)
+
+#TOP10 ESTADOS COM MAIS PARTICIPANTES
+top10_estados <- castaways %>%
+  filter(!is.na(state)) %>%
+  count(state, sort = TRUE) %>%
+  slice_head(n = 10)
+
+castaways_ganha <- castaways %>%
+  filter(result == "Sole Survivor")
+
+```
 
 A @fig-geral apresenta a distribuição das principais variáveis do
 conjunto de dados referentes ao Painel 1 - *Visão Geral*, que tem como
@@ -375,13 +394,149 @@ media1_nota <- round(mean(viewers$rating_18_49[viewers$season == 1], na.rm = TRU
 media2_nota <- round(mean(viewers$rating_18_49[viewers$season == 40], na.rm = TRUE), digits = 2)
 ```
 
-Analisando os gráficos, é concluído que, possivelmente, ao decorrer dos
-anos, a qualidade do programa diminuiu, o que acarretou na diminuição
-dos espectadores também, tendo em vista sua primeira temporada uma média
-de `r media1_visu` milhões de espectadores e uma nota média de
-`r media1_nota`, já na última temporada analisada, obtém-se uma média de
+Analisando os gráficos, conclui-se que, possivelmente, ao decorrer dos
+anos, a qualidade do programa diminuiu, o que acarretou a diminuição dos
+espectadores também, tendo em vista sua primeira temporada uma média de
+`r media1_visu` milhões de espectadores e uma nota média de
+`r media1_nota`; já na última temporada analisada, obtém-se uma média de
 `r media2_visu` milhões de espectadores e uma nota média de
 `r media2_nota`.
+
+A @fig-estados apresenta a distribuição das principais variáveis do
+conjunto de dados referentes ao Painel 5 - *Perfil do Elenco*, que tem
+como objetivo fornecer valores referentes aos estados aos quais os
+participantes pertencem.
+
+```{r}
+#| label: fig-estados
+#| fig-cap: "distribuição de estados dos participantes."
+#| fig-pos: H
+#| layout-ncol: 1
+#| fig-width: 5
+#| fig-height: 4
+
+ggplot(top10_estados) +
+  aes(x = reorder(state, -n), y = n) +
+  geom_col(fill = "#3CDD71") +
+  labs(
+    x = "Estados",
+    y = "Contagem"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45L, size = 7.5))
+```
+
+A @fig-estados-ganhadores apresenta a distribuição das principais
+variáveis do conjunto de dados referentes ao Painel 5 - *Perfil do
+Elenco*, que tem como objetivo fornecer valores referentes aos estados
+aos quais os participantes que ganharam pertencem.
+
+```{r}
+#| label: fig-estados-ganhadores
+#| fig-cap: "distribuição de estados dos participantes."
+#| fig-pos: H
+#| layout-ncol: 1
+#| fig-width: 5
+#| fig-height: 4
+
+
+ggplot(castaways_ganha) +
+  aes(x = state) +
+  geom_bar(fill = "#3CDD71") +
+  labs(
+    x = "Estado",
+    y = "Quantia vencedores"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45L, size = 7.5))
+```
+
+```{r}
+#| echo: false
+
+estadoC <- castaways %>%
+  filter(!is.na(state)) %>%
+  count(state, sort = TRUE) %>%
+  slice(1) %>%
+  pull(state)
+
+estadoCc <- castaways %>%
+  filter(!is.na(state)) %>%
+  count(state, sort = TRUE) %>%
+  slice(1) %>%
+  pull(n)
+
+estadoCg <- castaways %>%
+  filter(result == "Sole Survivor", !is.na(state)) %>%
+  count(state, sort = TRUE) %>%
+  slice(1) %>%
+  pull(state)
+
+estadoCcg <- castaways %>%
+  filter(result == "Sole Survivor", !is.na(state)) %>%
+  count(state, sort = TRUE) %>%
+  slice(1) %>%
+  pull(n)
+
+#--------------------------------------------------------
+
+estadoC2 <- castaways %>%
+  filter(!is.na(state)) %>%
+  count(state, sort = TRUE) %>%
+  slice(2) %>%
+  pull(state)
+
+estadoCc2 <- castaways %>%
+  filter(!is.na(state)) %>%
+  count(state, sort = TRUE) %>%
+  slice(2) %>%
+  pull(n)
+
+estadoCcg2 <- castaways %>%
+  filter(result == "Sole Survivor", state == estadoC2) %>%
+  nrow()
+
+```
+
+Analisando a distribuição dos participantes por estados, é evidente que
+o estado do(a) **`r estadoC`**, com um total de **`r estadoCc`**
+participantes, é o estado com o maior número de participantes, e o
+estado que mais possui ganhadores é o estado do(a) **`r estadoCg`**, com
+um total de **`r estadoCcg`** ganhadores; já o 2º estado que mais tem
+participantes é o estado do(a) **`r estadoC2`**, com um total de
+**`r estadoCc2`** participantes, tendo também um total de
+**`r estadoCcg2`** ganhadores, o que indica que o fato de o(a)
+**`r estadoC`** ter o maior número de ganhadores seja decorrente de ser
+o estado com o maior número de participantes de maneira extremamente
+discrepante comparado com o estado de **`r estadoC2`**.
+
+## Análise por Grupos
+
+A *Analise-grupal* apresenta o carregamento de dados referentes ao
+presente índice
+
+```{r}
+#| label: Analise-grupal
+
+#Analise-grupal
+
+#COMPARAÇÂO DE IDADE
+
+castaways_ganhadores <- castaways %>%
+  filter(result == "Sole Survivor")
+
+#COMPARAÇÂO DE PERSONALIDADE
+castaways_Pt <- castaways %>%
+  distinct(full_name, .keep_all = TRUE) %>%
+  filter(!is.na(personality_type))
+
+castaways_ganhadoresPt <- castaways %>%
+  filter(result == "Sole Survivor", !is.na(personality_type)) %>%
+  distinct(full_name, .keep_all = TRUE)
+
+
+
+```
 
 A @fig-idademedia apresenta a média de idade dos participantes do
 programa, informação analisada em Painel 5 - *Perfil de Elenco*, que tem
@@ -391,15 +546,15 @@ informações relacionadas.
 ```{r}
 #| label: fig-idademedia
 #| fig-cap: "Média de idade."
-#| fig-pos: H
-#| layout-ncol: 2
-#| fig-width: 5
+#| fig-subcap: ["Participantes", "Ganhadores"]
 #| fig-height: 4
+#| fig-pos: H
+#| fig-width: 5
+#| layout-ncol: 2
 
 ggplot(castaways_age, aes(x = age)) +
   geom_histogram(binwidth = 3, boundary = 0, fill = "steelblue", color = "white") +
   labs(
-    title = "Distribuição da idade dos participantes",
     x = "Idade",
     y = "Frequência"
   ) +
@@ -408,7 +563,6 @@ ggplot(castaways_age, aes(x = age)) +
 ggplot(castaways_ganhadores, aes(x = age)) +
   geom_histogram(binwidth = 3, boundary = 0, fill = "steelblue", color = "white") +
   labs(
-    title = "Distribuição da idade dos participantes",
     x = "Idade",
     y = "Frequência"
   ) +
@@ -423,12 +577,295 @@ media_idadesV <- round(mean(castaways_ganhadores$age, na.rm = TRUE),digits =1)
 
 Analisando a distribuição de valores, conclui-se que a média da idade
 dos participantes está mais próxima da faixa dos 20 a 30 anos de idade,
-tendo uma média aproximada de `r media_idades`, já a média de idade dos
-ganhadores se demonstra a tender a valores mais baixos, indicando
-participantes mais novos, tendo assim uma média aproximada de
-`r media_idadesV` para os ganhadores. O que indica que em geral a taxa
+tendo uma média aproximada de `r media_idades`; já a média de idade dos
+ganhadores demonstra tender a valores mais baixos, indicando
+participantes mais novos, tendo, assim, uma média aproximada de
+`r media_idadesV` para os ganhadores. Isso indica que, em geral, a taxa
 de participação e as taxas de vitória são mais comuns por volta dos 30
 anos de idade.
+
+A @fig-persona apresenta a distribuição da personalidade dos
+participantes no programa, informação analisada no Painel 5 - *Perfil de
+Elenco*, que tem como objetivo a análise dos competidores e
+participantes e todas as suas informações relacionadas.
+
+```{r}
+#| label: fig-persona
+#| fig-cap: "Personalidade dos Participantes"
+#| fig-subcap: ["Participantes", "Ganhadores"]
+#| fig-height: 4
+#| fig-pos: H
+#| fig-width: 5
+#| layout-ncol: 2
+
+ggplot(castaways_Pt, aes(x = personality_type)) +
+  geom_bar (binwidth = 3, boundary = 0, fill = "steelblue", color = "white") +
+  labs(
+    x = "Personalidade",
+    y = "Frequência"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle=90, vjust=.5, hjust=1)
+  )
+
+ggplot(castaways_ganhadoresPt, aes(x = personality_type)) +
+  geom_bar (binwidth = 3, boundary = 0, fill = "steelblue", color = "white") +
+  labs(
+    x = "Personalidade",
+    y = "Frequência"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle=90, vjust=.5, hjust=1)
+  )
+```
+
+```{r}
+#| echo: false
+persona <- castaways_Pt %>%
+  count(personality_type, sort = TRUE) %>%
+  slice(1) %>%
+  pull(personality_type)
+
+contag_pers <- castaways %>%
+  filter(personality_type == persona) %>%
+  count()
+
+persona2 <- castaways_ganhadoresPt %>%
+  count(personality_type, sort = TRUE) %>%
+  slice(1) %>%
+  pull(personality_type)
+
+contag_pers2 <- castaways %>%
+  filter(personality_type == persona2) %>%
+  filter(result == "Sole Survivor") %>%
+  count()
+
+probganha <- castaways %>%
+  filter(personality_type == persona) %>%
+  filter(result == "Sole Survivor") %>%
+  count()
+
+probganha2 <- castaways %>%
+  filter(personality_type == persona2) %>%
+  count()
+```
+
+De acordo com o gráfico analisado, o tipo de personalidade mais comum
+dentre os participantes seria `r persona`, com uma quantidade total de
+`r contag_pers`; já analisando o gráfico referente aos ganhadores, o
+tipo de personalidade com maior taxa de vitória seria `r persona2`, com
+um total de `r contag_pers2` ganhadores dentre todas as temporadas.
+Considerando que a quantia de participantes que possuem o tipo de
+personalidade `r persona2` foi de aproximadamente `r probganha2` ao
+todo, e dado que a quantia de participantes do tipo de personalidade
+`r persona` em sua totalidade que ganharam tenha sido de aproximadamente
+`r probganha`, conclui-se que há indícios de como a personalidade do
+participante pode influenciar em sua vitória ou, em geral, seu
+desempenho no programa.
+
+## Relação Entre Variáveis
+
+A *Relacao-Variaveis* apresenta o carregamento de dados referentes ao
+presente índice
+
+```{r}
+#| label: Relacao-Variaveis
+
+#Relacao-Variaveis
+
+dados_corr <- summary %>%
+  select(season, viewers_finale) %>%
+  drop_na()
+
+r_pearson <- cor(dados_corr$season, dados_corr$viewers_finale, method = "pearson")
+r_spearman <- cor(dados_corr$season, dados_corr$viewers_finale, method = "spearman")
+
+dados_corr_premier <- summary %>%
+  select(season, viewers_premier) %>%
+  drop_na()
+
+r_pearson_premier <- cor(dados_corr_premier$season, dados_corr_premier$viewers_premier, method = "pearson")
+r_spearman_premier <- cor(dados_corr_premier$season, dados_corr_premier$viewers_premier, method = "spearman")
+
+temp1 <- summary %>%
+  filter(season_name == "Survivor: Borneo") %>%
+  pull(season_name)
+
+temp1premier <- summary %>%
+  filter(season_name == "Survivor: Borneo") %>%
+  pull(viewers_premier)
+  
+temp1finale <- summary %>%
+  filter(season_name == "Survivor: Borneo") %>%
+  pull(viewers_finale)
+
+temp20 <- summary %>%
+  filter(season == 20) %>%
+  pull(season_name)
+
+temp20premier <- summary %>%
+  filter(season == 20) %>%
+  pull(viewers_premier)
+  
+temp20finale <- summary %>%
+  filter(season == 20) %>%
+  pull(viewers_finale)
+
+temp40 <- summary %>%
+  filter(season == 40) %>%
+  pull(season_name)
+
+temp40premier <- summary %>%
+  filter(season == 40) %>%
+  pull(viewers_premier)
+  
+temp40finale <- summary %>%
+  filter(season == 40) %>%
+  pull(viewers_finale)
+
+```
+
+A @fig-spear-per e a @fig-spear-per-pre explora a relação entre a
+audiência e as temporadas.
+
+```{r}
+#| label: fig-spear-per
+#| fig-cap: "Espectadores no Fim da temporada"
+
+ggplot(dados_corr, aes(x = season, y = viewers_finale)) +
+  geom_point(color = "#2C7BB6", size = 2.5, alpha = 0.85) +
+  geom_smooth(aes(color = "Regressão linear"), method = "lm", se = TRUE, linetype = "solid", linewidth = 1) +
+  geom_smooth(aes(color = "Tendência não linear (loess)"), method = "loess", se = FALSE, linetype = "dashed", linewidth = 1) +
+  scale_color_manual(
+    name = "Curva de tendência",
+    values = c("Regressão linear" = "#D7191C", "Tendência não linear (loess)" = "#1A9641")
+  ) +
+  labs(
+    subtitle = sprintf("Pearson r = %.3f | Spearman rho = %.3f", r_pearson, r_spearman),
+    x = "Temporada (season)",
+    y = "Audiência do final (milhões)"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+#| label: fig-spear-per-pre
+#| fig-cap: "Espectadores no Lançamento"
+ggplot(dados_corr_premier, aes(x = season, y = viewers_premier)) +
+  geom_point(color = "#2C7BB6", size = 2.5, alpha = 0.85) +
+  geom_smooth(aes(color = "Regressão linear"), method = "lm", se = TRUE, linetype = "solid", linewidth = 1) +
+  geom_smooth(aes(color = "Tendência não linear (loess)"), method = "loess", se = FALSE, linetype = "dashed", linewidth = 1) +
+  scale_color_manual(
+    name = "Curva de tendência",
+    values = c("Regressão linear" = "#D7191C", "Tendência não linear (loess)" = "#1A9641")
+  ) +
+  labs(
+    subtitle = sprintf("Pearson r = %.3f | Spearman rho = %.3f", r_pearson_premier, r_spearman_premier),
+    x = "Temporada (season)",
+    y = "Audiência da estreia (milhões)"
+  ) +
+  theme_minimal()
+```
+
+Observando os gráficos da @fig-spear-per e @fig-spear-per-pre,
+juntamente com a observação feita em @fig-geral e @fig-evolucao, é
+altamente notória a tendência negativa que o número de espectadores
+segue; entretanto, a análise tem como objetivo analisar o que
+representaria o início e o encerramento das temporadas do programa.
+
+Observa-se que a **premiere** e a **finale** da *temporada 1* -
+**`r temp1`** tiveram valores respectivos de espectadores de
+**`r temp1premier`** e **`r temp1finale`** milhões; a *temporada 20* -
+**`r temp20`**, do mesmo modo, teve, por sua vez, **`r temp20premier`**
+e **`r temp20finale`** milhões de espectadores; e, por fim, a *temporada
+40* - **`r temp40`** teve em sua *premiere* o valor de
+**`r temp40premier`** milhões e, ao final, uma audiência de
+**`r temp40finale`** milhões.
+
+Tendo em vista esses valores, observa-se que a quantia de espectadores
+tende a se manter a mesma, tanto na *premiere* quanto na *finale*,
+apenas tendo discrepância na *temporada 1* - **`r temp1`**, onde
+possivelmente o programa se popularizou até a chegada do fim, tendo
+assim uma audiência notoriamente maior em seu final, o que indica que a
+queda no número de espectadores pode não estar relacionada apenas à
+qualidade do programa, mas também com a diminuição de interesse por
+programas fora de serviços de streaming em geral, demonstrando que
+possivelmente a popularização de serviços de streaming prejudicou e
+acarretou uma piora ainda maior na taxa de espectadores ao passar dos
+anos.
+
+# Conclusão {#sec-conclusao}
+
+Este trabalho apresentou uma análise estatística do programa *Survivor*,
+com base em um conjunto de dados composto por 5 *datasets*, contendo
+`r n_obs` observações e `r n_var` variáveis em sua totalidade. Os
+principais achados foram:
+
+-   **\[Valores de Desvio padrão, média e mediana\]:** conforme visto na
+    @tbl-estatistica-descritiva, foram observados os valores referentes
+    à audiência, nota e idade dos participantes, fornecendo uma base de
+    valores sobre cada um dos respectivos aspectos e demonstrando uma
+    média de idade de 30 anos, nota aproximada de 3,98 e audiência de
+    13,56 milhões.
+
+-   **\[Média de Valores\]:** conforme visto na @fig-geral e na
+    @fig-evolucao, obteve-se conhecimento dos valores médios referentes
+    aos diferentes períodos do programa ao longo dos anos, tratando-se
+    dos valores de espectadores e avaliação (*rating*), denotando
+    declínio em ambos conforme o tempo avança no gráfico.
+
+-   **\[Análise Distributiva de Estados\]:** conforme visto na
+    @fig-estados e na @fig-estados-ganhadores, observa-se a
+    predominância do estado da Califórnia como origem dos participantes
+    e como esse fator acarretou um número maior de vitórias para o
+    estado.
+
+-   **\[Análise de Grupos por Idade\]:** conforme a @fig-idademedia, é
+    notória a predominância de valores próximos aos 30 anos, conforme
+    também visto na @tbl-estatistica-descritiva. Entretanto, observa-se
+    que o mesmo grupo — e participantes ainda mais novos — possui uma
+    taxa de vitória mais alta, demonstrando que a juventude tem maior
+    tendência de vitória no programa.
+
+-   **\[Análise de Grupos por Personlidade\]:** observa-se que o tipo de
+    personalidade predominante é o ENFP (*"Indivíduos com o tipo de
+    personalidade ENFP (Ativista) são verdadeiros espíritos livres:
+    extrovertidos e com uma mente tão aberta quanto o coração. Eles
+    encaram a vida com entusiasmo e otimismo, destacando-se em qualquer
+    multidão."*). Entretanto, os indivíduos com maior taxa de vitória
+    encontram-se no tipo ESTP (*"Pessoas com o tipo de personalidade
+    ESTP (Empreendedor) são vibrantes, transbordando entusiasmo e
+    espontaneidade. Geralmente competitivas, elas acreditam que essa
+    mentalidade é essencial para alcançar o sucesso na vida."*), o que
+    indica como pessoas com tendências mais competitivas e maior
+    mentalidade voltada para o sucesso conseguem alcançar seus objetivos
+    [@16personalities].
+
+-   **\[Análise de Audiência ao decorrer dos anos\]:** conforme visto na
+    @fig-spear-per e na @fig-spear-per-pre, observou-se a tendência da
+    audiência ao longo dos anos, indicando que sua popularidade, além de
+    diminuir, decaiu possivelmente devido à modernidade e à
+    popularização dos serviços de *streaming*.
+
+# Declaração de Uso de Inteligência Artificial
+
+Este trabalho utilizou ferramentas de inteligência artificial (IA) como
+auxílio no processo de elaboração. Especificamente, o Gemini (Google)
+foi utilizado para revisão gramatical e de pontuação, mantendo o texto
+original dos autores. Códigos e estruturas específicas que não foram
+trabalhadas no curso passaram por revisão com o auxílio dessa
+inteligência artificial (IA Gemini), em linguagens como HTML e CSS, além
+de pequenos auxílios na resolução de determinados erros ao longo do
+desenvolvimento do trabalho envolvendo a linguagem R e arquivos Quarto
+(`.qmd`). As ideias, a customização e a interpretação dos gráficos foram
+realizadas exclusivamente pelos autores, evitando-se, sempre que
+possível, o uso de IAs em qualquer processo criativo ou técnico.
+
+------------------------------------------------------------------------
+
+# Referências {.unnumbered}
 
 ```{r}
 #| echo: false
